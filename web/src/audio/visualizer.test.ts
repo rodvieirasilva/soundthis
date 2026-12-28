@@ -135,4 +135,34 @@ describe("CanvasVisualizer", () => {
     const f2 = (visualizer as unknown as { getFrequencies: (c: number) => number[] }).getFrequencies(32);
     expect(f1).toBe(f2);
   });
+
+  it("should use CSS theme tokens in drawLine and clean up resources on destroy", () => {
+    document.documentElement.style.setProperty("--accent", "#ff5500");
+    document.documentElement.style.setProperty("--green", "#00cc88");
+
+    const addColorStop = vi.fn();
+    (mockCtx as { createLinearGradient: ReturnType<typeof vi.fn> }).createLinearGradient.mockReturnValue({
+      addColorStop,
+    });
+
+    const visualizer = new CanvasVisualizer(canvas);
+    const mockAnalyser = {
+      frequencyBinCount: 128,
+      getByteFrequencyData: vi.fn().mockImplementation((arr: Uint8Array) => arr.fill(180)),
+    } as unknown as AnalyserNode;
+
+    visualizer.setAnalyser(mockAnalyser);
+    visualizer.setLive(true);
+    visualizer.setMode("line");
+    (visualizer as unknown as { draw: () => void }).draw();
+
+    const colorArgs = addColorStop.mock.calls.map((c: unknown[]) => c[1]);
+    expect(colorArgs).toContain("#ff5500");
+    expect(colorArgs).toContain("#00cc88");
+
+    const removeSpy = vi.spyOn(window, "removeEventListener");
+    visualizer.destroy();
+    expect(removeSpy).toHaveBeenCalledWith("resize", expect.any(Function));
+    removeSpy.mockRestore();
+  });
 });

@@ -10,6 +10,15 @@ export class SoundThisApp {
   private visualizer: CanvasVisualizer;
   private wsClient: AudioWebSocketClient;
   private status: ConnectionStatus = "connecting";
+  private statsTimer: ReturnType<typeof setInterval> | null = null;
+  private readonly onWindowFocus = (): void => {
+    void fetchAndApplyTheme();
+  };
+  private readonly onVisibilityChange = (): void => {
+    if (document.visibilityState === "visible") {
+      void fetchAndApplyTheme();
+    }
+  };
 
   // Elements
   private statusBadge!: HTMLElement;
@@ -42,14 +51,10 @@ export class SoundThisApp {
   public init(): void {
     void fetchAndApplyTheme();
     if (typeof window !== "undefined") {
-      window.addEventListener("focus", () => void fetchAndApplyTheme());
+      window.addEventListener("focus", this.onWindowFocus);
     }
     if (typeof document !== "undefined") {
-      document.addEventListener("visibilitychange", () => {
-        if (document.visibilityState === "visible") {
-          void fetchAndApplyTheme();
-        }
-      });
+      document.addEventListener("visibilitychange", this.onVisibilityChange);
     }
 
     this.bindDOMElements();
@@ -63,11 +68,32 @@ export class SoundThisApp {
     this.volumeText.textContent = `${Math.round(vol * 100)}%`;
 
     this.visualizer.start();
-    const savedMode = ClientConfigStore.getVisualizerMode();
-    this.setVisualizerMode(savedMode);
+    const hasSavedMode = localStorage.getItem("soundthis_viz_mode") !== null;
+    const prefersReducedMotion =
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const initialMode: VisualizerMode =
+      !hasSavedMode && prefersReducedMotion ? "off" : ClientConfigStore.getVisualizerMode();
+    this.setVisualizerMode(initialMode);
 
     this.setStatus("connecting");
     this.wsClient.connect(false);
+  }
+
+  public destroy(): void {
+    if (this.statsTimer !== null) {
+      clearInterval(this.statsTimer);
+      this.statsTimer = null;
+    }
+    if (typeof window !== "undefined") {
+      window.removeEventListener("focus", this.onWindowFocus);
+    }
+    if (typeof document !== "undefined") {
+      document.removeEventListener("visibilitychange", this.onVisibilityChange);
+    }
+    this.wsClient.disconnect();
+    this.visualizer.destroy();
   }
 
   private bindDOMElements(): void {
@@ -109,18 +135,16 @@ export class SoundThisApp {
       });
     });
 
-    setInterval(() => this.updateStats(), 1000);
+    this.statsTimer = setInterval(() => this.updateStats(), 1000);
   }
 
   private setVisualizerMode(mode: VisualizerMode): void {
     ClientConfigStore.setVisualizerMode(mode);
     this.visualizer.setMode(mode);
     this.vizButtons?.forEach((btn) => {
-      if (btn.dataset.mode === mode) {
-        btn.classList.add("active");
-      } else {
-        btn.classList.remove("active");
-      }
+      const isActive = btn.dataset.mode === mode;
+      btn.classList.toggle("active", isActive);
+      btn.setAttribute("aria-pressed", String(isActive));
     });
   }
 
@@ -165,20 +189,19 @@ export class SoundThisApp {
     this.status = status;
     this.statusBadge.className = `status-badge ${status}`;
 
-    switch (status) {
-      case "live":
-        this.statusBadge.innerHTML = '<span class="dot">●</span> Live';
-        break;
-      case "paused":
-        this.statusBadge.innerHTML = '<span class="dot">⏸</span> Paused';
-        break;
-      case "connecting":
-        this.statusBadge.innerHTML = '<span class="dot">⟳</span> Connecting...';
-        break;
-      case "offline":
-        this.statusBadge.innerHTML = '<span class="dot">○</span> Offline';
-        break;
-    }
+    const labels: Record<ConnectionStatus, [string, string]> = {
+      live: ["●", " Live"],
+      paused: ["⏸", " Paused"],
+      connecting: ["⟳", " Connecting..."],
+      offline: ["○", " Offline"],
+    };
+
+    const [icon, text] = labels[status];
+    const dot = document.createElement("span");
+    dot.className = "dot";
+    dot.setAttribute("aria-hidden", "true");
+    dot.textContent = icon;
+    this.statusBadge.replaceChildren(dot, document.createTextNode(text));
   }
 
   private handleAudioData(buffer: ArrayBuffer): void {

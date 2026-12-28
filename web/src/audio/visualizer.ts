@@ -1,4 +1,5 @@
 import type { VisualizerMode } from "./types";
+import { hexToRgba } from "../services/theme";
 
 export class CanvasVisualizer {
   private canvas: HTMLCanvasElement;
@@ -10,6 +11,7 @@ export class CanvasVisualizer {
   private mode: VisualizerMode = "bars";
   private resizeObserver: ResizeObserver | null = null;
   private fractions: number[] = new Array<number>(32).fill(0);
+  private readonly onWindowResize: () => void;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -18,8 +20,9 @@ export class CanvasVisualizer {
       throw new Error("Unable to obtain 2D canvas context");
     }
     this.ctx = context;
+    this.onWindowResize = () => this.handleResize();
     this.handleResize();
-    window.addEventListener("resize", () => this.handleResize());
+    window.addEventListener("resize", this.onWindowResize);
 
     if (typeof ResizeObserver !== "undefined") {
       this.resizeObserver = new ResizeObserver(() => this.handleResize());
@@ -27,6 +30,15 @@ export class CanvasVisualizer {
       if (canvas.parentElement) {
         this.resizeObserver.observe(canvas.parentElement);
       }
+    }
+  }
+
+  public destroy(): void {
+    this.stop();
+    window.removeEventListener("resize", this.onWindowResize);
+    if (this.resizeObserver) {
+      this.resizeObserver.disconnect();
+      this.resizeObserver = null;
     }
   }
 
@@ -261,6 +273,7 @@ export class CanvasVisualizer {
   private drawLine(width: number, height: number, fractions: number[]): void {
     const count = fractions.length;
     const step = width / (count - 1);
+    const colors = this.getThemeColors();
 
     // Area fill
     this.ctx.beginPath();
@@ -286,8 +299,8 @@ export class CanvasVisualizer {
 
     const fillGrad = this.ctx.createLinearGradient(0, 0, 0, height);
     if (this.isLive) {
-      fillGrad.addColorStop(0, "rgba(187, 154, 247, 0.25)");
-      fillGrad.addColorStop(1, "rgba(122, 162, 247, 0.0)");
+      fillGrad.addColorStop(0, hexToRgba(colors.accentAlt, 0.25));
+      fillGrad.addColorStop(1, hexToRgba(colors.accent, 0.0));
     } else {
       fillGrad.addColorStop(0, "rgba(169, 177, 214, 0.08)");
       fillGrad.addColorStop(1, "rgba(169, 177, 214, 0.0)");
@@ -315,9 +328,9 @@ export class CanvasVisualizer {
 
     const strokeGrad = this.ctx.createLinearGradient(0, 0, width, 0);
     if (this.isLive) {
-      strokeGrad.addColorStop(0, "#7aa2f7");
-      strokeGrad.addColorStop(0.5, "#bb9af7");
-      strokeGrad.addColorStop(1, "#7dcfff");
+      strokeGrad.addColorStop(0, colors.accent);
+      strokeGrad.addColorStop(0.5, colors.accentAlt);
+      strokeGrad.addColorStop(1, colors.accent);
     } else {
       strokeGrad.addColorStop(0, "rgba(169, 177, 214, 0.35)");
       strokeGrad.addColorStop(1, "rgba(169, 177, 214, 0.15)");

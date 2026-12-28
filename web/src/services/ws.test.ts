@@ -30,22 +30,22 @@ class MockWebSocket {
 
 describe("AudioWebSocketClient", () => {
   let callbacks: {
-    onAudioData: ReturnType<typeof vi.fn>;
-    onOpen: ReturnType<typeof vi.fn>;
-    onClose: ReturnType<typeof vi.fn>;
-    onError: ReturnType<typeof vi.fn>;
-    onStatusMessage: ReturnType<typeof vi.fn>;
+    onAudioData: ReturnType<typeof vi.fn<(buffer: ArrayBuffer) => void>>;
+    onOpen: ReturnType<typeof vi.fn<() => void>>;
+    onClose: ReturnType<typeof vi.fn<() => void>>;
+    onError: ReturnType<typeof vi.fn<(err: Event) => void>>;
+    onStatusMessage: ReturnType<typeof vi.fn<(data: unknown) => void>>;
   };
 
   beforeEach(() => {
-    (global as unknown as { WebSocket: unknown }).WebSocket = MockWebSocket;
+    (globalThis as unknown as { WebSocket: unknown }).WebSocket = MockWebSocket;
 
     callbacks = {
-      onAudioData: vi.fn(),
-      onOpen: vi.fn(),
-      onClose: vi.fn(),
-      onError: vi.fn(),
-      onStatusMessage: vi.fn(),
+      onAudioData: vi.fn<(buffer: ArrayBuffer) => void>(),
+      onOpen: vi.fn<() => void>(),
+      onClose: vi.fn<() => void>(),
+      onError: vi.fn<(err: Event) => void>(),
+      onStatusMessage: vi.fn<(data: unknown) => void>(),
     };
   });
 
@@ -107,5 +107,17 @@ describe("AudioWebSocketClient", () => {
     vi.advanceTimersByTime(2000);
     client.disconnect();
     vi.useRealTimers();
+  });
+
+  it("should compute capped exponential backoff reconnect delays", () => {
+    const client = new AudioWebSocketClient(callbacks);
+    const d0 = client.nextReconnectDelayMs();
+    expect(d0).toBeGreaterThanOrEqual(1000);
+    expect(d0).toBeLessThanOrEqual(15000);
+
+    (client as unknown as { reconnectAttempts: number }).reconnectAttempts = 20;
+    const dMax = client.nextReconnectDelayMs();
+    expect(dMax).toBeLessThanOrEqual(18000);
+    expect(dMax).toBeGreaterThanOrEqual(12000);
   });
 });
