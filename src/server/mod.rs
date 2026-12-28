@@ -123,7 +123,7 @@ pub async fn run_server(
     );
 
     if config.protocol.is_https() {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let (cert_pem, key_pem) = config.resolve_tls_pem(&state.lan_ip)?;
         let tls_config = axum_server::tls_rustls::RustlsConfig::from_pem(cert_pem, key_pem)
             .await
