@@ -22,11 +22,18 @@ Panel {
   property int clientCount: 0
   property var clients: []
   property string lanIp: "127.0.0.1"
+  property string protocol: "http"
   property int port: 9697
+  property string serverUrl: ""
   property string version: "0.6.0"
 
   readonly property color foreground: bar ? bar.barForeground : Commons.Color.foreground
-  readonly property string clientUrl: "http://" + lanIp + ":" + port
+  readonly property string clientUrl: serverUrl !== "" ? serverUrl : (protocol + "://" + lanIp + ":" + port)
+  readonly property string localApiBase: protocol + "://127.0.0.1:" + port
+
+  function isSafeHttpUrl(url) {
+    return typeof url === "string" && /^https?:\/\/[A-Za-z0-9.\-:[\]]+$/.test(url)
+  }
 
   function toggleServer() {
     root.serverEnabled = !root.serverEnabled
@@ -38,11 +45,15 @@ Panel {
   }
 
   function copyUrl() {
-    if (bar) bar.run("wl-copy " + root.clientUrl)
+    if (isSafeHttpUrl(root.clientUrl) && !copyProc.running) {
+      copyProc.running = true
+    }
   }
 
   function openBrowser() {
-    if (bar) bar.run("xdg-open " + root.clientUrl)
+    if (isSafeHttpUrl(root.clientUrl) && !openProc.running) {
+      openProc.running = true
+    }
   }
 
   function openApp() {
@@ -79,8 +90,39 @@ Panel {
   }
 
   Process {
+    id: configProc
+    command: [
+      "bash",
+      "-c",
+      "cfg=\"${XDG_CONFIG_HOME:-$HOME/.config}/soundthis/config.toml\"; " +
+      "p=\"${SOUNDTHIS_PORT:-}\"; pr=\"${SOUNDTHIS_PROTOCOL:-}\"; " +
+      "if [ -f \"$cfg\" ]; then " +
+      "  [ -z \"$p\" ] && p=$(grep -E '^[[:space:]]*port[[:space:]]*=' \"$cfg\" | head -n1 | sed -E 's/.*=[[:space:]]*([0-9]+).*/\\1/' || true); " +
+      "  [ -z \"$pr\" ] && pr=$(grep -E '^[[:space:]]*protocol[[:space:]]*=' \"$cfg\" | head -n1 | sed -E 's/.*=[[:space:]]*\"([^\"]+)\".*/\\1/' || true); " +
+      "fi; " +
+      "printf '%s %s\\n' \"${pr:-http}\" \"${p:-9697}\""
+    ]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        var parts = String(text || "").trim().split(/\s+/)
+        if (parts.length >= 2) {
+          if (parts[0] === "https" || parts[0] === "http") {
+            root.protocol = parts[0]
+          }
+          var parsedPort = parseInt(parts[1], 10)
+          if (!isNaN(parsedPort) && parsedPort > 0 && parsedPort <= 65535) {
+            root.port = parsedPort
+          }
+        }
+        root.refreshStatus()
+      }
+    }
+  }
+
+  Process {
     id: statusProc
-    command: ["curl", "-fsS", "--max-time", "1", "http://127.0.0.1:9697/api/v1/status"]
+    command: ["curl", "-kfsS", "--max-time", "1", root.localApiBase + "/api/v1/status"]
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: {
@@ -94,7 +136,11 @@ Panel {
           root.serverOnline = true
           root.serverEnabled = !!data.enabled
           root.lanIp = data.lan_ip || "127.0.0.1"
-          root.port = data.port || 9697
+          if (data.protocol === "https" || data.protocol === "http") {
+            root.protocol = data.protocol
+          }
+          root.port = data.port || root.port
+          root.serverUrl = data.url || ""
           root.clients = data.clients || []
           root.clientCount = root.clients.length
           if (data.version) root.version = data.version
@@ -107,10 +153,20 @@ Panel {
 
   Process {
     id: toggleProc
-    command: ["curl", "-fsS", "-X", "POST", "http://127.0.0.1:9697/api/v1/toggle"]
+    command: ["curl", "-kfsS", "-X", "POST", root.localApiBase + "/api/v1/toggle"]
     onExited: {
       root.refreshStatus()
     }
+  }
+
+  Process {
+    id: copyProc
+    command: ["wl-copy", root.clientUrl]
+  }
+
+  Process {
+    id: openProc
+    command: ["xdg-open", root.clientUrl]
   }
 
   component SoundThisBarIcon: Item {
@@ -190,7 +246,7 @@ Panel {
   }
 
   Component.onCompleted: {
-    root.refreshStatus()
+    configProc.running = true
   }
 
   BarIconButton {

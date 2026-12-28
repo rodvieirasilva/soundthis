@@ -73,30 +73,35 @@ async fn test_e2e_cli_remote_control() {
     // Test run_with_cli with different subcommands
     let cli_status = Cli {
         config: Some(temp_cfg.clone()),
+        json: false,
         command: Some(Commands::Status),
     };
     assert!(soundthis::cli::run_with_cli(cli_status).await.is_ok());
 
     let cli_toggle = Cli {
         config: Some(temp_cfg.clone()),
+        json: false,
         command: Some(Commands::Toggle),
     };
     assert!(soundthis::cli::run_with_cli(cli_toggle).await.is_ok());
 
     let cli_enable = Cli {
         config: Some(temp_cfg.clone()),
+        json: false,
         command: Some(Commands::Enable),
     };
     assert!(soundthis::cli::run_with_cli(cli_enable).await.is_ok());
 
     let cli_disable = Cli {
         config: Some(temp_cfg.clone()),
+        json: false,
         command: Some(Commands::Disable),
     };
     assert!(soundthis::cli::run_with_cli(cli_disable).await.is_ok());
 
     let cli_open = Cli {
         config: Some(temp_cfg.clone()),
+        json: false,
         command: Some(Commands::Open),
     };
     assert!(soundthis::cli::run_with_cli(cli_open).await.is_ok());
