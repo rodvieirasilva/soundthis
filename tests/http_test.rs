@@ -6,8 +6,19 @@ use soundthis::audio::AudioBroadcaster;
 use soundthis::config::{Protocol, ServerConfig};
 use soundthis::server::build_app;
 use soundthis::state::{AppState, ClientInfo};
-use std::sync::Arc;
+use std::sync::{Arc, Once};
 use tower::ServiceExt;
+
+static ISOLATED_CONFIG: Once = Once::new();
+
+fn ensure_isolated_config() {
+    ISOLATED_CONFIG.call_once(|| {
+        let cfg_home =
+            std::env::temp_dir().join(format!("soundthis_http_test_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&cfg_home);
+        std::env::set_var("XDG_CONFIG_HOME", &cfg_home);
+    });
+}
 
 #[tokio::test]
 async fn test_app_state_management() {
@@ -51,13 +62,14 @@ async fn test_app_state_management() {
 
 #[tokio::test]
 async fn test_http_api_routes() {
+    ensure_isolated_config();
     let state = AppState::new(9697, "127.0.0.1".into(), Protocol::Http);
     let broadcaster = Arc::new(AudioBroadcaster::new());
     let config = ServerConfig::default();
 
     let app = build_app(state.clone(), broadcaster, &config);
 
-    // Test /health
+    // Test /health + security headers
     let response = app
         .clone()
         .oneshot(
@@ -69,6 +81,98 @@ async fn test_http_api_routes() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.headers().get("x-content-type-options").unwrap(),
+        "nosniff"
+    );
+    assert_eq!(
+        response.headers().get("referrer-policy").unwrap(),
+        "no-referrer"
+    );
+    assert!(response.headers().get("content-security-policy").is_some());
+
+    // Test /healthz (liveness)
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/healthz")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    // Test /readyz (readiness: 200 when audio ready, 503 when not ready)
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/readyz")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    state.set_audio_ready(false);
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/readyz")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    state.set_audio_ready(true);
+
+    // Test /version
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/version")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let ver_bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let ver_json: serde_json::Value = serde_json::from_slice(&ver_bytes).unwrap();
+    assert_eq!(ver_json["version"], env!("CARGO_PKG_VERSION"));
+    assert!(ver_json["git_sha"].is_string());
+    assert!(ver_json["build_time_utc"].is_string());
+    assert!(ver_json["release_url"]
+        .as_str()
+        .unwrap()
+        .contains("releases/tag/v"));
+
+    // Test /llms.txt
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/llms.txt")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let llms_bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let llms_str = String::from_utf8_lossy(&llms_bytes);
+    assert!(llms_str.contains("/openapi.json"));
+    assert!(llms_str.contains("/api/v1/status"));
 
     // Test / (HTML)
     let response = app
@@ -743,6 +847,10 @@ async fn test_swagger_static_assets_and_spec_completeness() {
         .expect("paths should be an object");
     let required_paths = [
         "/health",
+        "/healthz",
+        "/readyz",
+        "/version",
+        "/llms.txt",
         "/api/v1/status",
         "/api/v1/toggle",
         "/api/v1/enable",

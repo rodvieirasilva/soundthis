@@ -1,0 +1,57 @@
+### SoundThis Local API Request Collection
+### Compatible with VS Code REST Client, IntelliJ HTTP Client, and JetBrains IDEs.
+
+@baseUrl = http://127.0.0.1:9697
+
+### Liveness probe (legacy /health)
+GET {{baseUrl}}/health
+
+### Liveness probe (/healthz)
+GET {{baseUrl}}/healthz
+
+### Readiness probe (/readyz)
+GET {{baseUrl}}/readyz
+
+### Version & build metadata
+GET {{baseUrl}}/version
+
+### Machine-readable LLM discovery index
+GET {{baseUrl}}/llms.txt
+
+### OpenAPI 3.1 specification
+GET {{baseUrl}}/openapi.json
+
+### Server status and connected listeners
+GET {{baseUrl}}/api/v1/status
+
+### Toggle audio streaming on/off
+POST {{baseUrl}}/api/v1/toggle
+
+### Enable audio streaming
+POST {{baseUrl}}/api/v1/enable
+
+### Disable (mute) audio streaming
+POST {{baseUrl}}/api/v1/disable
+
+### Get current Omarchy theme palette
+GET {{baseUrl}}/api/v1/theme
+
+### Reload Omarchy theme and broadcast over WebSocket
+POST {{baseUrl}}/api/v1/theme/reload
+
+### Dynamic QR code SVG for LAN URL
+GET {{baseUrl}}/api/v1/qr.svg
+
+### Copy LAN URL to host clipboard
+POST {{baseUrl}}/api/v1/copy
+
+### Read desktop keep-streaming preference
+GET {{baseUrl}}/api/v1/config/keep_streaming
+
+### Update desktop keep-streaming preference
+POST {{baseUrl}}/api/v1/config/keep_streaming
+Content-Type: application/json
+
+{
+  "keep": true
+}

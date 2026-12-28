@@ -5,6 +5,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tokio::sync::RwLock;
 
+pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const GIT_SHA: &str = env!("SOUNDTHIS_GIT_SHA");
+pub const BUILD_TIME_UTC: &str = env!("SOUNDTHIS_BUILD_TIME_UTC");
+pub const REPOSITORY_URL: &str = "https://github.com/rodvieirasilva/soundthis";
+
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct ClientInfo {
     #[schema(example = "192.168.1.50:48291")]
@@ -27,6 +32,7 @@ fn default_listening() -> bool {
 #[derive(Clone)]
 pub struct AppState {
     enabled: Arc<AtomicBool>,
+    audio_ready: Arc<AtomicBool>,
     clients: Arc<RwLock<HashMap<String, ClientInfo>>>,
     theme_tx: tokio::sync::broadcast::Sender<crate::server::theme::ThemePalette>,
     pub port: u16,
@@ -42,6 +48,10 @@ pub struct StatusResponse {
     pub enabled: bool,
     #[schema(example = "0.6.0")]
     pub version: &'static str,
+    #[schema(example = "93c1391")]
+    pub git_sha: &'static str,
+    #[schema(example = "2026-12-28T00:00:00Z")]
+    pub build_time_utc: &'static str,
     #[schema(example = "http")]
     pub protocol: &'static str,
     #[schema(example = 9697)]
@@ -58,12 +68,21 @@ impl AppState {
         let (theme_tx, _) = tokio::sync::broadcast::channel(32);
         Self {
             enabled: Arc::new(AtomicBool::new(true)),
+            audio_ready: Arc::new(AtomicBool::new(true)),
             clients: Arc::new(RwLock::new(HashMap::new())),
             theme_tx,
             port,
             lan_ip,
             protocol,
         }
+    }
+
+    pub fn is_audio_ready(&self) -> bool {
+        self.audio_ready.load(Ordering::SeqCst)
+    }
+
+    pub fn set_audio_ready(&self, ready: bool) {
+        self.audio_ready.store(ready, Ordering::SeqCst);
     }
 
     pub fn broadcast_theme(&self, palette: crate::server::theme::ThemePalette) {
@@ -140,7 +159,9 @@ impl AppState {
         StatusResponse {
             online: true,
             enabled: self.is_enabled(),
-            version: env!("CARGO_PKG_VERSION"),
+            version: APP_VERSION,
+            git_sha: GIT_SHA,
+            build_time_utc: BUILD_TIME_UTC,
             protocol: scheme,
             port: self.port,
             lan_ip,

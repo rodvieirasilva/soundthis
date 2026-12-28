@@ -48,6 +48,21 @@ struct ClientMessage {
     paused: Option<bool>,
 }
 
+pub const MAX_WS_MESSAGE_SIZE: usize = 4096;
+pub const MAX_CLIENT_NAME_CHARS: usize = 64;
+
+/// Sanitizes an untrusted client display name by stripping control characters,
+/// trimming whitespace, and capping length to `MAX_CLIENT_NAME_CHARS`.
+pub fn sanitize_client_name(raw: &str) -> Option<String> {
+    let filtered: String = raw.chars().filter(|c| !c.is_control()).collect();
+    let trimmed = filtered.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let bounded: String = trimmed.chars().take(MAX_CLIENT_NAME_CHARS).collect();
+    Some(bounded)
+}
+
 #[utoipa::path(
     get,
     path = "/ws",
@@ -69,9 +84,10 @@ pub async fn handle_ws(
     State((state, broadcaster)): State<(AppState, Arc<AudioBroadcaster>)>,
 ) -> impl IntoResponse {
     let initially_paused = query.is_initially_paused();
-    ws.on_upgrade(move |socket| {
-        handle_ws_session(socket, addr, state, broadcaster, initially_paused)
-    })
+    ws.max_message_size(MAX_WS_MESSAGE_SIZE)
+        .on_upgrade(move |socket| {
+            handle_ws_session(socket, addr, state, broadcaster, initially_paused)
+        })
 }
 
 async fn handle_ws_session(
@@ -141,9 +157,8 @@ async fn handle_ws_session(
                     Some(Ok(Message::Text(text))) => {
                         if let Ok(client_msg) = serde_json::from_str::<ClientMessage>(&text) {
                             if let Some(name) = client_msg.name {
-                                let clean = name.trim();
-                                if !clean.is_empty() {
-                                    state.update_client_name(&client_id, clean.to_string()).await;
+                                if let Some(clean) = sanitize_client_name(&name) {
+                                    state.update_client_name(&client_id, clean).await;
                                 }
                             }
                             if let Some(msg_type) = client_msg.msg_type.as_deref() {

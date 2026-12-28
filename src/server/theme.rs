@@ -2,7 +2,7 @@ use qrcode::render::svg;
 use qrcode::{EcLevel, QrCode};
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, utoipa::ToSchema)]
 pub struct ThemePalette {
@@ -114,10 +114,7 @@ impl Default for ThemePalette {
 
 impl ThemePalette {
     pub fn load_current() -> Self {
-        let home = std::env::var("HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|_| PathBuf::from("/tmp"));
-        let colors_path = home.join(".local/state/omarchy/current/theme/colors.toml");
+        let colors_path = crate::config::xdg_state_home().join("omarchy/current/theme/colors.toml");
         Self::load_from_path(&colors_path)
     }
 

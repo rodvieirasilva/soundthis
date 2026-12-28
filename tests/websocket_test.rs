@@ -168,19 +168,24 @@ async fn test_e2e_websocket_paused_client_does_not_receive_binary_audio() {
         other => panic!("Expected Binary message, got: {:?}", other),
     }
 
-    // Client pauses listening
-    let pause_payload = serde_json::json!({
-        "type": "playback",
-        "playing": false
-    });
-    ws_stream
-        .send(Message::Text(pause_payload.to_string().into()))
-        .await
-        .unwrap();
-
-    tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
-    let clients = state.get_clients().await;
-    assert!(!clients[0].listening);
+    // Client pauses listening via legacy type messages and paused field
+    for (payload, expected_listening) in [
+        (serde_json::json!({ "type": "pause" }), false),
+        (serde_json::json!({ "type": "resume" }), true),
+        (serde_json::json!({ "paused": true }), false),
+        (
+            serde_json::json!({ "type": "playback", "playing": false }),
+            false,
+        ),
+    ] {
+        ws_stream
+            .send(Message::Text(payload.to_string().into()))
+            .await
+            .unwrap();
+        tokio::time::sleep(tokio::time::Duration::from_millis(30)).await;
+        let clients = state.get_clients().await;
+        assert_eq!(clients[0].listening, expected_listening);
+    }
 
     // Broadcast audio chunk: paused client MUST NOT receive binary frame
     broadcaster.broadcast_chunk(Arc::new(fake_pcm.clone()));
@@ -332,4 +337,31 @@ async fn test_e2e_websocket_live_theme_broadcast() {
     }
 
     ws_stream.close(None).await.unwrap();
+}
+
+#[test]
+fn test_ws_sanitize_client_name() {
+    use soundthis::server::ws::{sanitize_client_name, WsQuery, MAX_CLIENT_NAME_CHARS};
+
+    assert_eq!(
+        sanitize_client_name("  Living Room\n\tSpeaker\x00 "),
+        Some("Living RoomSpeaker".to_string())
+    );
+    assert_eq!(sanitize_client_name("   \n\r\t  "), None);
+
+    let long_name = "a".repeat(200);
+    let sanitized = sanitize_client_name(&long_name).unwrap();
+    assert_eq!(sanitized.chars().count(), MAX_CLIENT_NAME_CHARS);
+
+    assert!(WsQuery {
+        paused: Some("true".into()),
+        listen: None,
+    }
+    .is_initially_paused());
+    assert!(WsQuery {
+        paused: None,
+        listen: Some("0".into()),
+    }
+    .is_initially_paused());
+    assert!(!WsQuery::default().is_initially_paused());
 }
