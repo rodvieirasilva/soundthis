@@ -4,7 +4,15 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUTPUT="${1:-${ROOT_DIR}/docs/screenshots/omarchy-panel.png}"
 
-echo "📸 Capturing Omarchy desktop widget screenshot..."
+echo "📸 Capturing Omarchy desktop widget screenshot..." >&2
+
+TEMP_CARD=""
+cleanup() {
+  if [[ -n "${TEMP_CARD:-}" ]]; then
+    rm -f "$TEMP_CARD"
+  fi
+}
+trap cleanup EXIT INT TERM
 
 # 1. Verify dependencies
 for cmd in grim hyprctl jq qs pgrep magick; do
@@ -15,7 +23,7 @@ for cmd in grim hyprctl jq qs pgrep magick; do
 done
 
 # 2. Sync plugin files to user config and ensure Omarchy shell is updated
-PLUGIN_DEST="${HOME}/.config/omarchy/plugins/soundthis"
+PLUGIN_DEST="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/plugins/soundthis"
 if [ -d "$PLUGIN_DEST" ]; then
   if ! cmp -s "${ROOT_DIR}/plugin/Panel.qml" "${PLUGIN_DEST}/Panel.qml"; then
     cp -f "${ROOT_DIR}/plugin/Panel.qml" "${PLUGIN_DEST}/Panel.qml"
@@ -32,8 +40,9 @@ if [ -z "$PID" ]; then
 fi
 
 # 4. Ensure soundthis server is running for live preview
-if ! curl -fsS --max-time 1 http://127.0.0.1:9697/api/status >/dev/null 2>&1; then
-  echo "ℹ️ SoundThis service is not active, starting temporarily..."
+PORT="${SOUNDTHIS_PORT:-9697}"
+if ! curl -kfsS --max-time 1 "http://127.0.0.1:${PORT}/api/v1/status" >/dev/null 2>&1; then
+  echo "ℹ️ SoundThis service is not active, starting temporarily..." >&2
   systemctl --user start soundthis 2>/dev/null || true
   sleep 1
 fi
@@ -65,6 +74,5 @@ qs ipc --pid "$PID" call soundthis close
 # 9. Frame card centered on a 680x600 canvas (#1a1b26) matching web-client.png
 mkdir -p "$(dirname "$OUTPUT")"
 magick -size 680x600 xc:"#1a1b26" "$TEMP_CARD" -gravity center -composite "$OUTPUT"
-rm -f "$TEMP_CARD"
 
-echo "✅ Successfully captured Omarchy widget screenshot: $OUTPUT"
+echo "✅ Successfully captured Omarchy widget screenshot: $OUTPUT" >&2

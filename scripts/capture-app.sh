@@ -5,7 +5,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUTPUT="${1:-${ROOT_DIR}/docs/screenshots/desktop-app.png}"
 
-echo "📸 Capturing SoundThis native desktop application screenshot..."
+echo "📸 Capturing SoundThis native desktop application screenshot..." >&2
 
 # 1. Verify dependencies
 for cmd in grim hyprctl jq pgrep; do
@@ -43,7 +43,7 @@ cleanup() {
     kill "$APP_PID" 2>/dev/null || true
   fi
 }
-trap cleanup EXIT
+trap cleanup EXIT INT TERM
 
 # 4. Wait for the GTK4 window to appear on Hyprland
 GEOM=""
