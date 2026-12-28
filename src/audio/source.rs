@@ -1,4 +1,4 @@
-use crate::config::{CHANNELS, CHUNK_SIZE, SAMPLE_RATE};
+use crate::config::AudioConfig;
 use crate::error::SoundThisError;
 use async_trait::async_trait;
 use std::process::Stdio;
@@ -16,6 +16,7 @@ pub trait AudioSource: Send + Sync {
 
 /// Linux PulseAudio / PipeWire capture source using `parec`.
 pub struct ParecAudioSource {
+    config: AudioConfig,
     child: Option<Child>,
     stop_tx: Option<mpsc::Sender<()>>,
 }
@@ -28,39 +29,59 @@ impl Default for ParecAudioSource {
 
 impl ParecAudioSource {
     pub fn new() -> Self {
+        Self::with_config(AudioConfig::default())
+    }
+
+    pub fn with_config(config: AudioConfig) -> Self {
         Self {
+            config,
             child: None,
             stop_tx: None,
         }
     }
 
-    async fn spawn_parec() -> Result<Child, SoundThisError> {
-        let rate_arg = format!("--rate={SAMPLE_RATE}");
-        let channels_arg = format!("--channels={CHANNELS}");
+    pub fn config(&self) -> &AudioConfig {
+        &self.config
+    }
 
-        let attempts: [&[&str]; 3] = [
-            &[
-                "--format=s16le",
-                &rate_arg,
-                &channels_arg,
-                "--device=@DEFAULT_MONITOR@",
-                "--raw",
-                "--latency-msec=20",
+    pub fn build_parec_args(&self) -> [Vec<String>; 3] {
+        let rate_arg = format!("--rate={}", self.config.sample_rate);
+        let channels_arg = format!("--channels={}", self.config.channels);
+        let latency_arg = format!("--latency-msec={}", self.config.latency_ms.max(1));
+
+        [
+            vec![
+                "--format=s16le".into(),
+                rate_arg.clone(),
+                channels_arg.clone(),
+                "--device=@DEFAULT_MONITOR@".into(),
+                "--raw".into(),
+                latency_arg,
             ],
-            &[
-                "--format=s16le",
-                &rate_arg,
-                &channels_arg,
-                "--device=@DEFAULT_MONITOR@",
-                "--raw",
+            vec![
+                "--format=s16le".into(),
+                rate_arg.clone(),
+                channels_arg.clone(),
+                "--device=@DEFAULT_MONITOR@".into(),
+                "--raw".into(),
             ],
-            &["--format=s16le", &rate_arg, &channels_arg],
-        ];
+            vec!["--format=s16le".into(), rate_arg, channels_arg],
+        ]
+    }
+
+    async fn spawn_parec(&self) -> Result<Child, SoundThisError> {
+        let attempts = self.build_parec_args();
 
         for (i, args) in attempts.iter().enumerate() {
-            info!("Attempting audio capture with parec (profile #{})", i + 1);
+            info!(
+                "Attempting audio capture with parec (profile #{}, {}Hz, {}ch, {}ms latency)",
+                i + 1,
+                self.config.sample_rate,
+                self.config.channels,
+                self.config.latency_ms
+            );
             match Command::new("parec")
-                .args(*args)
+                .args(args)
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
                 .spawn()
@@ -82,7 +103,7 @@ impl ParecAudioSource {
 impl AudioSource for ParecAudioSource {
     async fn start(&mut self) -> Result<mpsc::Receiver<Vec<u8>>, SoundThisError> {
         let _ = self.stop().await;
-        let mut child = Self::spawn_parec().await?;
+        let mut child = self.spawn_parec().await?;
         let mut stdout = child.stdout.take().ok_or_else(|| {
             SoundThisError::AudioCapture("Failed to capture stdout of parec".into())
         })?;
@@ -100,12 +121,13 @@ impl AudioSource for ParecAudioSource {
 
         let (data_tx, data_rx) = mpsc::channel(64);
         let (stop_tx, mut stop_rx) = mpsc::channel(1);
+        let chunk_size = self.config.chunk_size.max(64);
 
         self.child = Some(child);
         self.stop_tx = Some(stop_tx);
 
         tokio::spawn(async move {
-            let mut buf = vec![0u8; CHUNK_SIZE];
+            let mut buf = vec![0u8; chunk_size];
             loop {
                 tokio::select! {
                     _ = stop_rx.recv() => {
@@ -193,10 +215,24 @@ mod tests {
     }
 
     #[test]
-    fn test_parec_source_new() {
+    fn test_parec_source_new_and_custom_config() {
         let source = ParecAudioSource::default();
         assert!(source.child.is_none());
         assert!(source.stop_tx.is_none());
+        assert_eq!(source.config(), &AudioConfig::default());
+
+        let custom = AudioConfig {
+            sample_rate: 44100,
+            channels: 1,
+            chunk_size: 1024,
+            latency_ms: 12,
+        };
+        let custom_source = ParecAudioSource::with_config(custom.clone());
+        assert_eq!(custom_source.config(), &custom);
+        let args = custom_source.build_parec_args();
+        assert!(args[0].contains(&"--rate=44100".to_string()));
+        assert!(args[0].contains(&"--channels=1".to_string()));
+        assert!(args[0].contains(&"--latency-msec=12".to_string()));
     }
 
     #[tokio::test]

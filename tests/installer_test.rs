@@ -183,14 +183,27 @@ fn test_installer_install_and_uninstall_public_api() {
     let _ = std::fs::remove_dir_all(&temp_dir);
     let _ = std::fs::create_dir_all(&temp_dir);
 
-    let orig_home = std::env::var("HOME").ok();
+    let orig_home = std::env::var_os("HOME");
+    let orig_xdg_cfg = std::env::var_os("XDG_CONFIG_HOME");
+    let orig_xdg_data = std::env::var_os("XDG_DATA_HOME");
     std::env::set_var("HOME", &temp_dir);
+    std::env::set_var("XDG_CONFIG_HOME", temp_dir.join(".config"));
+    std::env::set_var("XDG_DATA_HOME", temp_dir.join(".local/share"));
 
     assert!(Installer::install().is_ok());
     assert!(Installer::uninstall().is_ok());
 
-    if let Some(h) = orig_home {
-        std::env::set_var("HOME", h);
+    match orig_home {
+        Some(h) => std::env::set_var("HOME", h),
+        None => std::env::remove_var("HOME"),
+    }
+    match orig_xdg_cfg {
+        Some(v) => std::env::set_var("XDG_CONFIG_HOME", v),
+        None => std::env::remove_var("XDG_CONFIG_HOME"),
+    }
+    match orig_xdg_data {
+        Some(v) => std::env::set_var("XDG_DATA_HOME", v),
+        None => std::env::remove_var("XDG_DATA_HOME"),
     }
     let _ = std::fs::remove_dir_all(&temp_dir);
 }
