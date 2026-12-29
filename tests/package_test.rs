@@ -21,7 +21,7 @@ fn test_packaging_metadata_and_templates_validity() {
     assert!(pkgbuild.contains("/usr/lib/systemd/user/soundthis.service"));
     assert!(pkgbuild.contains("/usr/share/applications/soundthis.desktop"));
     assert!(pkgbuild.contains("/usr/share/icons/hicolor/scalable/apps/soundthis.svg"));
-    assert!(pkgbuild.contains("/usr/share/omarchy/shell/plugins/soundthis/"));
+    assert!(pkgbuild.contains("/usr/share/soundthis/plugin/"));
 
     // 2. Desktop file checks
     let desktop_path = pkg_dir.join("soundthis.desktop");

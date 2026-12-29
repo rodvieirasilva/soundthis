@@ -108,8 +108,8 @@ if [[ "${1:-}" == "--container" ]]; then
   [[ -f /usr/lib/systemd/user/soundthis.service ]] || fail "/usr/lib/systemd/user/soundthis.service is missing"
   [[ -f /usr/share/applications/soundthis.desktop ]] || fail "Desktop file is missing"
   [[ -f /usr/share/icons/hicolor/scalable/apps/soundthis.svg ]] || fail "Scalable SVG icon is missing"
-  [[ -f /usr/share/omarchy/shell/plugins/soundthis/manifest.json ]] || fail "Plugin manifest.json is missing"
-  [[ -f /usr/share/omarchy/shell/plugins/soundthis/Panel.qml ]] || fail "Plugin Panel.qml is missing"
+  [[ -f /usr/share/soundthis/plugin/manifest.json ]] || fail "Plugin manifest.json is missing"
+  [[ -f /usr/share/soundthis/plugin/Panel.qml ]] || fail "Plugin Panel.qml is missing"
   success "All package files verified in /usr"
 
   # Test real binary execution
@@ -136,7 +136,7 @@ if [[ "${1:-}" == "--container" ]]; then
   [[ ! -f /usr/lib/systemd/user/soundthis.service ]] || fail "Systemd service was not removed"
   [[ ! -f /usr/share/applications/soundthis.desktop ]] || fail "Desktop file was not removed"
   [[ ! -f /usr/share/icons/hicolor/scalable/apps/soundthis.svg ]] || fail "SVG icon was not removed"
-  [[ ! -d /usr/share/omarchy/shell/plugins/soundthis ]] || fail "Plugin directory was not removed"
+  [[ ! -d /usr/share/soundthis/plugin ]] || fail "Plugin directory was not removed"
   success "All /usr files cleanly removed"
 
   success "Complete package lifecycle test PASSED in Arch Linux container (zero mocks)!"
@@ -194,8 +194,8 @@ if command -v makepkg >/dev/null 2>&1; then
     grep -q "usr/lib/systemd/user/soundthis.service" <<< "$ARCHIVE_LIST" || fail "Service missing from built package"
     grep -q "usr/share/applications/soundthis.desktop" <<< "$ARCHIVE_LIST" || fail "Desktop entry missing from built package"
     grep -q "usr/share/icons/hicolor/scalable/apps/soundthis.svg" <<< "$ARCHIVE_LIST" || fail "Icon missing from built package"
-    grep -q "usr/share/omarchy/shell/plugins/soundthis/manifest.json" <<< "$ARCHIVE_LIST" || fail "Manifest missing from built package"
-    grep -q "usr/share/omarchy/shell/plugins/soundthis/Panel.qml" <<< "$ARCHIVE_LIST" || fail "Panel.qml missing from built package"
+    grep -q "usr/share/soundthis/plugin/manifest.json" <<< "$ARCHIVE_LIST" || fail "Manifest missing from built package"
+    grep -q "usr/share/soundthis/plugin/Panel.qml" <<< "$ARCHIVE_LIST" || fail "Panel.qml missing from built package"
     success "All package assets verified inside .pkg.tar.zst archive"
   fi
 fi
