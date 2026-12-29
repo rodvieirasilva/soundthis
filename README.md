@@ -208,7 +208,7 @@ docker run -d \
   --network host \
   -e PULSE_SERVER=unix:/tmp/pulse/native \
   -v "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/pulse/native:/tmp/pulse/native:ro" \
-  -v "${HOME}/.config/pulse/cookie:/root/.config/pulse/cookie:ro" \
+  -v "${HOME}/.config/pulse/cookie:/home/soundthis/.config/pulse/cookie:ro" \
   soundthis:latest
 ```
 
@@ -328,7 +328,7 @@ Inspect endpoints, test streaming toggles, inspect theme color palettes, and que
 
 ### Containerized Execution (Docker / Podman)
 
-SoundThis can run inside an Arch Linux runtime container, fully configured for security with a non-root unprivileged user (`soundthis`, UID 1000):
+SoundThis can run inside an Alpine Linux runtime container, fully configured for security with a non-root unprivileged user (`soundthis`, UID 1000):
 
 ```bash
 # Using the automated container launcher (shares host PipeWire/PulseAudio socket):

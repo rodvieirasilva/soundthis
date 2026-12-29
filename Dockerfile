@@ -1,16 +1,16 @@
 # Stage 1: Build singlefile Vite web frontend
-FROM node:22-alpine AS web-builder
+FROM node:22-alpine3.21 AS web-builder
 WORKDIR /app/web
 COPY web/package*.json ./
-RUN npm ci --prefer-offline || npm install
+RUN npm ci --prefer-offline
 COPY web/ ./
 RUN npm run build
 
 # Stage 2: Build Rust single binary (headless, no-default-features)
-FROM rust:alpine AS rust-builder
+FROM rust:alpine3.21 AS rust-builder
 RUN apk add --no-cache musl-dev build-base perl
 WORKDIR /app
-COPY Cargo.toml Cargo.lock ./
+COPY Cargo.toml Cargo.lock build.rs ./
 # Pre-copy web dist from stage 1 so include_str! succeeds
 COPY --from=web-builder /app/web/dist ./web/dist
 COPY src ./src
@@ -19,11 +19,12 @@ COPY systemd ./systemd
 COPY plugin ./plugin
 COPY assets ./assets
 COPY pkg ./pkg
+COPY docs/llms.txt ./docs/llms.txt
 COPY web/src/assets ./web/src/assets
 RUN cargo build --release --no-default-features
 
 # Stage 3: Alpine Linux runtime container
-FROM alpine:latest
+FROM alpine:3.21
 LABEL maintainer="Rodrigo Vieira <rodvieirasilva@gmail.com>" \
       description="SoundThis - Ultra-low latency desktop audio streaming server for Omarchy"
 

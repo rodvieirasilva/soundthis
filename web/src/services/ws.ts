@@ -6,10 +6,14 @@ export interface WSClientCallbacks {
   onStatusMessage?: (data: unknown) => void;
 }
 
+const BASE_RECONNECT_MS = 1000;
+const MAX_RECONNECT_MS = 15000;
+
 export class AudioWebSocketClient {
   private ws: WebSocket | null = null;
   private callbacks: WSClientCallbacks;
   private reconnectTimer: number | null = null;
+  private reconnectAttempts = 0;
   private shouldConnect = true;
   private isListening = false;
 
@@ -32,6 +36,7 @@ export class AudioWebSocketClient {
       this.ws.binaryType = "arraybuffer";
 
       this.ws.onopen = () => {
+        this.reconnectAttempts = 0;
         if (this.reconnectTimer) {
           clearTimeout(this.reconnectTimer);
           this.reconnectTimer = null;
@@ -85,6 +90,7 @@ export class AudioWebSocketClient {
 
   public disconnect(): void {
     this.shouldConnect = false;
+    this.reconnectAttempts = 0;
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
@@ -95,13 +101,21 @@ export class AudioWebSocketClient {
     }
   }
 
+  public nextReconnectDelayMs(): number {
+    const exp = Math.min(MAX_RECONNECT_MS, BASE_RECONNECT_MS * Math.pow(1.6, this.reconnectAttempts));
+    const jitter = exp * 0.2 * (Math.random() * 2 - 1);
+    return Math.max(BASE_RECONNECT_MS, Math.round(exp + jitter));
+  }
+
   private scheduleReconnect(): void {
     if (this.reconnectTimer !== null) return;
+    const delay = this.nextReconnectDelayMs();
+    this.reconnectAttempts++;
     this.reconnectTimer = window.setTimeout(() => {
       this.reconnectTimer = null;
       if (this.shouldConnect) {
         this.connect(this.isListening);
       }
-    }, 1500);
+    }, delay);
   }
 }

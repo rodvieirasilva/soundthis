@@ -19,8 +19,40 @@ NC='\033[0m'
 
 info() { echo -e "${BLUE}::${NC} $*"; }
 success() { echo -e "${GREEN}✅${NC} $*"; }
-warn() { echo -e "${YELLOW}⚠️${NC} $*"; }
+warn() { echo -e "${YELLOW}⚠️${NC} $*" >&2; }
 fail() { echo -e "${RED}❌${NC} $*" >&2; exit 1; }
+
+stage_local_tarball() {
+  local target_dir="$1"
+  local arch pkgver archive stage_dir new_sum
+  arch=$(uname -m)
+  pkgver=$(grep -E '^pkgver=' "$target_dir/PKGBUILD" | cut -d'=' -f2)
+  archive="soundthis-${pkgver}-${arch}-linux.tar.gz"
+
+  if [[ ! -f "$REPO_ROOT/target/release/soundthis" ]]; then
+    return 0
+  fi
+
+  stage_dir=$(mktemp -d)
+  mkdir -p "$stage_dir/package"
+  cp "$REPO_ROOT/target/release/soundthis" "$stage_dir/package/"
+  cp "$REPO_ROOT/README.md" "$stage_dir/package/" 2>/dev/null || true
+  cp "$REPO_ROOT/LICENSE" "$stage_dir/package/" 2>/dev/null || true
+  cp -R "$REPO_ROOT/systemd" "$stage_dir/package/" 2>/dev/null || true
+  cp -R "$REPO_ROOT/plugin" "$stage_dir/package/" 2>/dev/null || true
+  cp -R "$REPO_ROOT/config" "$stage_dir/package/" 2>/dev/null || true
+  cp -R "$REPO_ROOT/assets" "$stage_dir/package/" 2>/dev/null || true
+  cp -R "$REPO_ROOT/docs" "$stage_dir/package/" 2>/dev/null || true
+  tar -czf "$target_dir/$archive" -C "$stage_dir/package" .
+  rm -rf "$stage_dir"
+
+  new_sum=$(sha256sum "$target_dir/$archive" | awk '{print $1}')
+  if [[ "$arch" == "x86_64" ]]; then
+    sed -i "s|sha256sums_x86_64=('.*')|sha256sums_x86_64=('$new_sum')|" "$target_dir/PKGBUILD"
+  elif [[ "$arch" == "aarch64" ]]; then
+    sed -i "s|sha256sums_aarch64=('.*')|sha256sums_aarch64=('$new_sum')|" "$target_dir/PKGBUILD"
+  fi
+}
 
 # Case 1: Docker mode (invoked from host to run in Arch container)
 if [[ "${1:-}" == "--docker" ]]; then
@@ -46,35 +78,11 @@ if [[ "${1:-}" == "--container" ]]; then
     echo "builder ALL=(ALL) NOPASSWD: ALL" >> /etc/sudoers
   fi
 
-  BUILD_DIR="/tmp/soundthis_pkg_build"
-  rm -rf "$BUILD_DIR"
-  mkdir -p "$BUILD_DIR"
-  cp -r "$REPO_ROOT"/pkg/* "$BUILD_DIR"/
+  BUILD_DIR=$(mktemp -d -t soundthis_pkg_build.XXXXXX)
+  trap 'rm -rf "$BUILD_DIR"' EXIT INT TERM
+  cp -R "$REPO_ROOT"/pkg/* "$BUILD_DIR"/
 
-  # Stage local release archive if built, so makepkg builds real local artifacts
-  ARCH=$(uname -m)
-  PKGVER=$(grep -E '^pkgver=' "$BUILD_DIR/PKGBUILD" | cut -d'=' -f2)
-  ARCHIVE="soundthis-${PKGVER}-${ARCH}-linux.tar.gz"
-  if [[ -f "$REPO_ROOT/target/release/soundthis" ]]; then
-    STAGE_DIR=$(mktemp -d)
-    mkdir -p "$STAGE_DIR/package"
-    cp "$REPO_ROOT/target/release/soundthis" "$STAGE_DIR/package/"
-    cp "$REPO_ROOT/README.md" "$STAGE_DIR/package/" 2>/dev/null || true
-    cp "$REPO_ROOT/LICENSE" "$STAGE_DIR/package/" 2>/dev/null || true
-    cp -r "$REPO_ROOT/systemd" "$STAGE_DIR/package/" 2>/dev/null || true
-    cp -r "$REPO_ROOT/plugin" "$STAGE_DIR/package/" 2>/dev/null || true
-    cp -r "$REPO_ROOT/config" "$STAGE_DIR/package/" 2>/dev/null || true
-    cp -r "$REPO_ROOT/assets" "$STAGE_DIR/package/" 2>/dev/null || true
-    cp -r "$REPO_ROOT/docs" "$STAGE_DIR/package/" 2>/dev/null || true
-    tar -czf "$BUILD_DIR/$ARCHIVE" -C "$STAGE_DIR/package" .
-    rm -rf "$STAGE_DIR"
-    NEW_SUM=$(sha256sum "$BUILD_DIR/$ARCHIVE" | awk '{print $1}')
-    if [[ "$ARCH" == "x86_64" ]]; then
-      sed -i "s|sha256sums_x86_64=('.*')|sha256sums_x86_64=('$NEW_SUM')|" "$BUILD_DIR/PKGBUILD"
-    elif [[ "$ARCH" == "aarch64" ]]; then
-      sed -i "s|sha256sums_aarch64=('.*')|sha256sums_aarch64=('$NEW_SUM')|" "$BUILD_DIR/PKGBUILD"
-    fi
-  fi
+  stage_local_tarball "$BUILD_DIR"
   chown -R builder:builder "$BUILD_DIR"
 
   # Build the package as user builder using real makepkg
@@ -131,7 +139,6 @@ if [[ "${1:-}" == "--container" ]]; then
   [[ ! -d /usr/share/omarchy/shell/plugins/soundthis ]] || fail "Plugin directory was not removed"
   success "All /usr files cleanly removed"
 
-  rm -rf "$BUILD_DIR"
   success "Complete package lifecycle test PASSED in Arch Linux container (zero mocks)!"
   exit 0
 fi
@@ -140,7 +147,7 @@ fi
 info "Running package verification & makepkg build test..."
 
 SANDBOX_DIR=$(mktemp -d -t soundthis_pkg_test.XXXXXX)
-trap 'rm -rf "$SANDBOX_DIR"' EXIT
+trap 'rm -rf "$SANDBOX_DIR"' EXIT INT TERM
 
 info "1. Validating package source files..."
 [[ -f "$REPO_ROOT/pkg/PKGBUILD" ]] || fail "pkg/PKGBUILD missing"
@@ -175,42 +182,20 @@ success "soundthis.install scriptlet executed cleanly"
 
 if command -v makepkg >/dev/null 2>&1; then
   info "5. Testing package build with makepkg..."
-  cp -r "$REPO_ROOT/pkg"/* "$SANDBOX_DIR"/
-  ARCH=$(uname -m)
-  PKGVER=$(grep -E '^pkgver=' "$SANDBOX_DIR/PKGBUILD" | cut -d'=' -f2)
-  ARCHIVE="soundthis-${PKGVER}-${ARCH}-linux.tar.gz"
-  if [[ -f "$REPO_ROOT/target/release/soundthis" ]]; then
-    STAGE_DIR=$(mktemp -d)
-    mkdir -p "$STAGE_DIR/package"
-    cp "$REPO_ROOT/target/release/soundthis" "$STAGE_DIR/package/"
-    cp "$REPO_ROOT/README.md" "$STAGE_DIR/package/" 2>/dev/null || true
-    cp "$REPO_ROOT/LICENSE" "$STAGE_DIR/package/" 2>/dev/null || true
-    cp -r "$REPO_ROOT/systemd" "$STAGE_DIR/package/" 2>/dev/null || true
-    cp -r "$REPO_ROOT/plugin" "$STAGE_DIR/package/" 2>/dev/null || true
-    cp -r "$REPO_ROOT/config" "$STAGE_DIR/package/" 2>/dev/null || true
-    cp -r "$REPO_ROOT/assets" "$STAGE_DIR/package/" 2>/dev/null || true
-    cp -r "$REPO_ROOT/docs" "$STAGE_DIR/package/" 2>/dev/null || true
-    tar -czf "$SANDBOX_DIR/$ARCHIVE" -C "$STAGE_DIR/package" .
-    rm -rf "$STAGE_DIR"
-    NEW_SUM=$(sha256sum "$SANDBOX_DIR/$ARCHIVE" | awk '{print $1}')
-    if [[ "$ARCH" == "x86_64" ]]; then
-      sed -i "s|sha256sums_x86_64=('.*')|sha256sums_x86_64=('$NEW_SUM')|" "$SANDBOX_DIR/PKGBUILD"
-    elif [[ "$ARCH" == "aarch64" ]]; then
-      sed -i "s|sha256sums_aarch64=('.*')|sha256sums_aarch64=('$NEW_SUM')|" "$SANDBOX_DIR/PKGBUILD"
-    fi
-  fi
+  cp -R "$REPO_ROOT/pkg"/* "$SANDBOX_DIR"/
+  stage_local_tarball "$SANDBOX_DIR"
   (cd "$SANDBOX_DIR" && makepkg -fd --nodeps >/dev/null 2>&1)
   PKG_ARCHIVE=$(find "$SANDBOX_DIR" -maxdepth 1 -name "soundthis-*.pkg.tar.zst" | head -n1)
   if [[ -f "$PKG_ARCHIVE" ]]; then
     success "Package built cleanly: $(basename "$PKG_ARCHIVE")"
     info "Inspecting archive contents..."
     ARCHIVE_LIST=$(tar -tf "$PKG_ARCHIVE")
-    echo "$ARCHIVE_LIST" | grep -q "usr/bin/soundthis" || fail "Binary missing from built package"
-    echo "$ARCHIVE_LIST" | grep -q "usr/lib/systemd/user/soundthis.service" || fail "Service missing from built package"
-    echo "$ARCHIVE_LIST" | grep -q "usr/share/applications/soundthis.desktop" || fail "Desktop entry missing from built package"
-    echo "$ARCHIVE_LIST" | grep -q "usr/share/icons/hicolor/scalable/apps/soundthis.svg" || fail "Icon missing from built package"
-    echo "$ARCHIVE_LIST" | grep -q "usr/share/omarchy/shell/plugins/soundthis/manifest.json" || fail "Manifest missing from built package"
-    echo "$ARCHIVE_LIST" | grep -q "usr/share/omarchy/shell/plugins/soundthis/Panel.qml" || fail "Panel.qml missing from built package"
+    grep -q "usr/bin/soundthis" <<< "$ARCHIVE_LIST" || fail "Binary missing from built package"
+    grep -q "usr/lib/systemd/user/soundthis.service" <<< "$ARCHIVE_LIST" || fail "Service missing from built package"
+    grep -q "usr/share/applications/soundthis.desktop" <<< "$ARCHIVE_LIST" || fail "Desktop entry missing from built package"
+    grep -q "usr/share/icons/hicolor/scalable/apps/soundthis.svg" <<< "$ARCHIVE_LIST" || fail "Icon missing from built package"
+    grep -q "usr/share/omarchy/shell/plugins/soundthis/manifest.json" <<< "$ARCHIVE_LIST" || fail "Manifest missing from built package"
+    grep -q "usr/share/omarchy/shell/plugins/soundthis/Panel.qml" <<< "$ARCHIVE_LIST" || fail "Panel.qml missing from built package"
     success "All package assets verified inside .pkg.tar.zst archive"
   fi
 fi

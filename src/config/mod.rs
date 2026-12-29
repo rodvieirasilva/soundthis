@@ -1,5 +1,9 @@
+pub mod fs_util;
+mod tls;
+
+pub use fs_util::{atomic_write, dirs_home, xdg_config_home, xdg_data_home, xdg_state_home};
+
 use crate::error::SoundThisError;
-use rcgen::generate_simple_self_signed;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -12,7 +16,7 @@ pub const CHANNELS: u16 = 2;
 // 960 frames * 4 bytes per sample (16-bit stereo) = 3840 bytes (~20ms of audio)
 pub const CHUNK_SIZE: usize = 3840;
 pub const BROADCAST_CAPACITY: usize = 64;
-pub const CONFIG_TEMPLATE: &str = include_str!("../config/config.toml.template");
+pub const CONFIG_TEMPLATE: &str = include_str!("../../config/config.toml.template");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -80,7 +84,7 @@ impl Default for CorsConfig {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AudioConfig {
     #[serde(default = "default_sample_rate")]
     pub sample_rate: u32,
@@ -197,8 +201,7 @@ fn default_latency_ms() -> u32 {
 
 impl ServerConfig {
     pub fn config_dir() -> PathBuf {
-        let home = dirs_home().unwrap_or_else(|| PathBuf::from("/tmp"));
-        home.join(".config/soundthis")
+        xdg_config_home().join("soundthis")
     }
 
     pub fn default_config_path() -> PathBuf {
@@ -207,6 +210,37 @@ impl ServerConfig {
 
     pub fn certs_dir() -> PathBuf {
         Self::config_dir().join("certs")
+    }
+
+    /// Applies environment variable overrides (`SOUNDTHIS_PORT`, `SOUNDTHIS_HOST`,
+    /// `SOUNDTHIS_PROTOCOL`) on top of loaded configuration. CLI flags still take precedence
+    /// when applied afterwards.
+    pub fn apply_env_overrides(&mut self) {
+        if let Ok(port_str) = std::env::var("SOUNDTHIS_PORT") {
+            let trimmed = port_str.trim();
+            if !trimmed.is_empty() {
+                match trimmed.parse::<u16>() {
+                    Ok(p) if p > 0 => self.port = p,
+                    _ => warn!("Ignoring invalid SOUNDTHIS_PORT value: {trimmed}"),
+                }
+            }
+        }
+
+        if let Ok(host) = std::env::var("SOUNDTHIS_HOST") {
+            let trimmed = host.trim();
+            if !trimmed.is_empty() {
+                self.host = trimmed.to_string();
+            }
+        }
+
+        if let Ok(proto) = std::env::var("SOUNDTHIS_PROTOCOL") {
+            match proto.trim().to_lowercase().as_str() {
+                "http" => self.protocol = Protocol::Http,
+                "https" => self.protocol = Protocol::Https,
+                "" => {}
+                other => warn!("Ignoring invalid SOUNDTHIS_PROTOCOL value: {other}"),
+            }
+        }
     }
 
     pub fn load_or_create(explicit_path: Option<&Path>) -> Result<Self, SoundThisError> {
@@ -218,10 +252,8 @@ impl ServerConfig {
         if !path.exists() {
             if explicit_path.is_none() {
                 Self::validate_template()?;
-                // Ensure directory exists and write default config with explanatory comments
-                let _ = fs::create_dir_all(Self::config_dir());
                 let default_content = Self::default_toml_template();
-                if let Err(e) = fs::write(&path, default_content) {
+                if let Err(e) = atomic_write(&path, default_content.as_bytes()) {
                     warn!(
                         "Could not write default config to {}: {}",
                         path.display(),
@@ -287,82 +319,8 @@ impl ServerConfig {
         };
 
         let updated = update_keep_streaming_in_toml(&existing, keep);
-        if let Some(parent) = path.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-        fs::write(&path, updated).map_err(SoundThisError::Io)
+        atomic_write(&path, updated.as_bytes()).map_err(SoundThisError::Io)
     }
-
-    pub fn resolve_tls_pem(&self, lan_ip: &str) -> Result<(Vec<u8>, Vec<u8>), SoundThisError> {
-        let (cert_file, key_file) = match (&self.tls.cert_path, &self.tls.key_path) {
-            (Some(c), Some(k)) => (c.clone(), k.clone()),
-            _ => {
-                let dir = Self::certs_dir();
-                (dir.join("cert.pem"), dir.join("key.pem"))
-            }
-        };
-
-        if cert_file.exists() && key_file.exists() {
-            let cert_bytes = fs::read(&cert_file).map_err(|e| {
-                SoundThisError::Network(format!(
-                    "Failed to read cert file {}: {e}",
-                    cert_file.display()
-                ))
-            })?;
-            let key_bytes = fs::read(&key_file).map_err(|e| {
-                SoundThisError::Network(format!(
-                    "Failed to read key file {}: {e}",
-                    key_file.display()
-                ))
-            })?;
-            return Ok((cert_bytes, key_bytes));
-        }
-
-        if self.tls.auto_generate {
-            if let Some(parent) = cert_file.parent() {
-                let _ = fs::create_dir_all(parent);
-            }
-            if let Some(parent) = key_file.parent() {
-                let _ = fs::create_dir_all(parent);
-            }
-
-            info!(
-                "Auto-generating self-signed TLS certificates for localhost and {}",
-                lan_ip
-            );
-            let subject_alt_names = vec![
-                "localhost".to_string(),
-                "127.0.0.1".to_string(),
-                lan_ip.to_string(),
-            ];
-
-            let cert = generate_simple_self_signed(subject_alt_names).map_err(|e| {
-                SoundThisError::Network(format!("Failed to generate self-signed cert: {e}"))
-            })?;
-
-            let cert_pem = cert.cert.pem();
-            let key_pem = cert.signing_key.serialize_pem();
-
-            fs::write(&cert_file, &cert_pem)?;
-            fs::write(&key_file, &key_pem)?;
-            info!(
-                "Saved self-signed TLS certificates to {}",
-                cert_file.display()
-            );
-
-            return Ok((cert_pem.into_bytes(), key_pem.into_bytes()));
-        }
-
-        Err(SoundThisError::Network(format!(
-            "Certificate file {} or key file {} not found and auto_generate is false",
-            cert_file.display(),
-            key_file.display()
-        )))
-    }
-}
-
-fn dirs_home() -> Option<PathBuf> {
-    std::env::var_os("HOME").map(PathBuf::from)
 }
 
 pub fn update_keep_streaming_in_toml(content: &str, keep: bool) -> String {

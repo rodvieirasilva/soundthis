@@ -46,10 +46,10 @@ pub fn save_gui_config_to(path: &std::path::Path, cfg: &GuiConfig) -> Result<(),
     if path.extension().and_then(|s| s.to_str()) == Some("toml") {
         let existing = std::fs::read_to_string(path).unwrap_or_default();
         let updated = crate::config::update_keep_streaming_in_toml(&existing, cfg.keep_streaming);
-        std::fs::write(path, updated)
+        crate::config::atomic_write(path, updated.as_bytes())
     } else {
         let json = serde_json::to_string_pretty(cfg).map_err(std::io::Error::other)?;
-        std::fs::write(path, json)
+        crate::config::atomic_write(path, json.as_bytes())
     }
 }
 
@@ -221,8 +221,23 @@ pub fn run_desktop_ui(port: u16) -> Result<(), Box<dyn std::error::Error>> {
     gtk_app::run_gtk_app(port)
 }
 
+#[cfg(feature = "gui")]
+pub fn run_desktop_ui_with_config(
+    config: &crate::config::ServerConfig,
+) -> Result<(), Box<dyn std::error::Error>> {
+    gtk_app::run_gtk_app_with_config(config)
+}
+
 #[cfg(not(feature = "gui"))]
 pub fn run_desktop_ui(_port: u16) -> Result<(), Box<dyn std::error::Error>> {
+    eprintln!("Notice: SoundThis compiled without native GUI support.");
+    Ok(())
+}
+
+#[cfg(not(feature = "gui"))]
+pub fn run_desktop_ui_with_config(
+    _config: &crate::config::ServerConfig,
+) -> Result<(), Box<dyn std::error::Error>> {
     eprintln!("Notice: SoundThis compiled without native GUI support.");
     Ok(())
 }
@@ -271,7 +286,7 @@ pub async fn run_desktop_workflow(
             let lan_ip = crate::network::ip::get_lan_ip();
             let state = crate::state::AppState::new(config.port, lan_ip, config.protocol);
             let broadcaster = std::sync::Arc::new(crate::audio::AudioBroadcaster::new());
-            let source = crate::audio::ParecAudioSource::new();
+            let source = crate::audio::ParecAudioSource::with_config(config.audio.clone());
             let _ = broadcaster.start_broadcasting(source, state.clone());
 
             let cfg = config.clone();
@@ -297,7 +312,7 @@ pub async fn run_desktop_workflow(
     }
 
     if crate::cli::has_gui_support() {
-        let _ = run_desktop_ui(config.port);
+        let _ = run_desktop_ui_with_config(config);
     } else {
         eprintln!(
             "Notice: SoundThis compiled without GUI support. Opening web control player instead."
@@ -335,7 +350,7 @@ pub async fn run_desktop_workflow(
             let lan_ip = crate::network::ip::get_lan_ip();
             let state = crate::state::AppState::new(config.port, lan_ip, config.protocol);
             let broadcaster = std::sync::Arc::new(crate::audio::AudioBroadcaster::new());
-            let source = crate::audio::ParecAudioSource::new();
+            let source = crate::audio::ParecAudioSource::with_config(config.audio.clone());
             let _ = broadcaster.start_broadcasting(source, state.clone());
             let cfg = config.clone();
             let s_task = tokio::spawn(async move {

@@ -1,9 +1,23 @@
 use adw::prelude::*;
 use gtk4::glib;
+use soundthis::config::{Protocol, ServerConfig};
 use soundthis::server::theme::ThemePalette;
 use soundthis::ui::gtk_app::*;
 use soundthis::ui::*;
 use std::path::PathBuf;
+use std::sync::Once;
+
+static ISOLATED_ENV: Once = Once::new();
+
+fn ensure_isolated_env() {
+    ISOLATED_ENV.call_once(|| {
+        let base = std::env::temp_dir().join(format!("soundthis_ui_test_{}", std::process::id()));
+        let cfg_home = base.join("config");
+        let _ = std::fs::create_dir_all(&cfg_home);
+        std::env::set_var("XDG_CONFIG_HOME", &cfg_home);
+        std::env::set_var("SOUNDTHIS_TEST", "1");
+    });
+}
 
 #[test]
 fn test_build_theme_css() {
@@ -65,6 +79,7 @@ fn test_ureq_post_offline() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn test_ui_widget_tree_and_simulation() {
+    ensure_isolated_env();
     if gtk4::init().is_err() || adw::init().is_err() {
         return;
     }
@@ -155,13 +170,70 @@ async fn test_ui_widget_tree_and_simulation() {
     let cfg_restored = read_gui_config();
     assert_eq!(cfg_restored.keep_streaming, orig_keep);
 
-    // 4. Simulate toggling stream switch
+    // 4. Simulate toggling stream switch and applying telemetry status updates
     stream_sw.set_active(false);
     while ctx.iteration(false) {}
     assert!(!stream_sw.is_active());
 
+    let listeners_grp = adw::PreferencesGroup::new();
+    let updating = std::sync::atomic::AtomicBool::new(false);
+    apply_status_to_widgets(
+        &stream_sw,
+        Some(&listeners_row),
+        Some(&listeners_grp),
+        &updating,
+        &SimpleStatus {
+            enabled: true,
+            clients: vec![ClientSummary {
+                name: "Phone".into(),
+                ip: "192.168.1.200".into(),
+            }],
+        },
+    );
+    assert!(stream_sw.is_active());
+    assert_eq!(
+        listeners_row.subtitle().as_deref(),
+        Some("Phone (192.168.1.200)")
+    );
+
+    apply_status_to_widgets(
+        &stream_sw,
+        Some(&listeners_row),
+        Some(&listeners_grp),
+        &updating,
+        &SimpleStatus {
+            enabled: false,
+            clients: vec![],
+        },
+    );
+    assert!(!stream_sw.is_active());
+    assert_eq!(
+        listeners_row.subtitle().as_deref(),
+        Some("0 devices listening")
+    );
+
     // 5. Test window close
     window.close();
+    while ctx.iteration(false) {}
+
+    // 6. Verify HTTPS config window uses https:// stream URL
+    let https_cfg = ServerConfig {
+        port,
+        protocol: Protocol::Https,
+        ..Default::default()
+    };
+    let https_window = build_ui_window_with_config(None, &https_cfg);
+    let https_root = https_window.upcast_ref::<gtk4::Widget>();
+    let url_row: adw::ActionRow =
+        find_widget_by_name(https_root, "url-row").expect("url-row widget must exist");
+    assert!(
+        url_row
+            .subtitle()
+            .map(|s| s.starts_with("https://"))
+            .unwrap_or(false),
+        "HTTPS window should display https:// URL"
+    );
+    https_window.close();
     while ctx.iteration(false) {}
 
     srv_handle.abort();
@@ -185,6 +257,7 @@ fn test_gui_config_serialization() {
 
 #[test]
 fn test_paths_and_default_reading() {
+    ensure_isolated_env();
     let p = get_gui_config_path();
     assert!(p.ends_with("config.toml"));
     let initial = read_gui_config();
@@ -322,6 +395,7 @@ fn test_stop_gui_process_active_process() {
 
 #[tokio::test]
 async fn test_run_desktop_workflow_when_gui_running() {
+    ensure_isolated_env();
     let pid_file = get_gui_pid_file();
     let _ = std::fs::write(&pid_file, std::process::id().to_string());
     let cfg = soundthis::config::ServerConfig::default();
@@ -332,6 +406,7 @@ async fn test_run_desktop_workflow_when_gui_running() {
 
 #[test]
 fn test_gui_helpers_and_error_paths() {
+    ensure_isolated_env();
     // Non-existent PID stop
     let p = get_gui_pid_file();
     let _ = std::fs::remove_file(&p);
@@ -349,4 +424,14 @@ fn test_gui_helpers_and_error_paths() {
     assert!(!path.as_os_str().is_empty());
     let _ = read_gui_config();
     let _ = save_gui_config(&cfg);
+
+    // Test local API URL builder for HTTP & HTTPS
+    assert_eq!(
+        build_local_api_url(Protocol::Http, 9697, "/api/v1/status"),
+        "http://127.0.0.1:9697/api/v1/status"
+    );
+    assert_eq!(
+        build_local_api_url(Protocol::Https, 8443, "api/v1/disable"),
+        "https://127.0.0.1:8443/api/v1/disable"
+    );
 }

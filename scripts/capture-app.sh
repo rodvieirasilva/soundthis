@@ -5,7 +5,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUTPUT="${1:-${ROOT_DIR}/docs/screenshots/desktop-app.png}"
 
-echo "📸 Capturing SoundThis native desktop application screenshot..."
+echo "📸 Capturing SoundThis native desktop application screenshot..." >&2
 
 # 1. Verify dependencies
 for cmd in grim hyprctl jq pgrep; do
@@ -43,12 +43,12 @@ cleanup() {
     kill "$APP_PID" 2>/dev/null || true
   fi
 }
-trap cleanup EXIT
+trap cleanup EXIT INT TERM
 
 # 4. Wait for the GTK4 window to appear on Hyprland
 GEOM=""
 for _ in $(seq 1 40); do
-  GEOM=$(hyprctl clients -j 2>/dev/null | jq -r '.[] | select(.initialClass == "com.omarchy.soundthis" or .class == "com.omarchy.soundthis") | "\(.at[0]),\(.at[1]) \(.size[0])x\(.size[1])"' | head -n1 || true)
+  GEOM=$(hyprctl clients -j 2>/dev/null | jq -r '.[] | select(.initialClass == "io.github.rodvieirasilva.soundthis" or .class == "io.github.rodvieirasilva.soundthis") | "\(.at[0]),\(.at[1]) \(.size[0])x\(.size[1])"' | head -n1 || true)
   if [ -n "$GEOM" ]; then
     break
   fi

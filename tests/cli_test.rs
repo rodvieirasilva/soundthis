@@ -4,8 +4,9 @@ use soundthis::config::ServerConfig;
 
 #[test]
 fn test_cli_parsing() {
-    let cli = Cli::parse_from(["soundthis", "status"]);
+    let cli = Cli::parse_from(["soundthis", "status", "--json"]);
     assert!(matches!(cli.command, Some(Commands::Status)));
+    assert!(cli.json);
 
     let cli2 = Cli::parse_from([
         "soundthis",
@@ -160,6 +161,7 @@ async fn test_cli_commands_online() {
 
     assert!(cli::run_with_cli(Cli {
         config: Some(tmp_cfg.clone()),
+        json: false,
         command: Some(Commands::Status),
     })
     .await
@@ -167,6 +169,15 @@ async fn test_cli_commands_online() {
 
     assert!(cli::run_with_cli(Cli {
         config: Some(tmp_cfg.clone()),
+        json: true,
+        command: Some(Commands::Status),
+    })
+    .await
+    .is_ok());
+
+    assert!(cli::run_with_cli(Cli {
+        config: Some(tmp_cfg.clone()),
+        json: true,
         command: Some(Commands::Toggle),
     })
     .await
@@ -174,6 +185,7 @@ async fn test_cli_commands_online() {
 
     assert!(cli::run_with_cli(Cli {
         config: Some(tmp_cfg.clone()),
+        json: true,
         command: Some(Commands::Enable),
     })
     .await
@@ -181,6 +193,7 @@ async fn test_cli_commands_online() {
 
     assert!(cli::run_with_cli(Cli {
         config: Some(tmp_cfg.clone()),
+        json: true,
         command: Some(Commands::Disable),
     })
     .await
@@ -214,16 +227,25 @@ async fn test_run_with_cli_subcommands() {
         std::env::temp_dir().join(format!("soundthis_cli_run_{}.toml", std::process::id()));
     let _ = std::fs::write(&tmp_cfg, toml::to_string(&offline_cfg).unwrap());
 
-    // Status subcommand via run_with_cli
+    // Status subcommand via run_with_cli (both text and JSON when offline)
     let cli_status = Cli {
         config: Some(tmp_cfg.clone()),
+        json: false,
         command: Some(Commands::Status),
     };
     assert!(cli::run_with_cli(cli_status).await.is_ok());
 
+    let cli_status_json = Cli {
+        config: Some(tmp_cfg.clone()),
+        json: true,
+        command: Some(Commands::Status),
+    };
+    assert!(cli::run_with_cli(cli_status_json).await.is_ok());
+
     // Stop subcommand via run_with_cli
     let cli_stop = Cli {
         config: Some(tmp_cfg.clone()),
+        json: false,
         command: Some(Commands::Stop),
     };
     assert!(cli::run_with_cli(cli_stop).await.is_ok());
@@ -232,33 +254,90 @@ async fn test_run_with_cli_subcommands() {
     std::env::set_var("SOUNDTHIS_TEST", "1");
     let cli_open = Cli {
         config: Some(tmp_cfg.clone()),
+        json: false,
         command: Some(Commands::Open),
     };
     assert!(cli::run_with_cli(cli_open).await.is_ok());
 
-    // Install and Uninstall subcommands via run_with_cli in a temp home
+    // Install and Uninstall subcommands via run_with_cli in a temp XDG home
     let temp_home =
         std::env::temp_dir().join(format!("soundthis_cli_install_run_{}", std::process::id()));
     let _ = std::fs::create_dir_all(&temp_home);
-    let orig_home = std::env::var("HOME").ok();
+    let orig_home = std::env::var_os("HOME");
+    let orig_xdg_cfg = std::env::var_os("XDG_CONFIG_HOME");
+    let orig_xdg_data = std::env::var_os("XDG_DATA_HOME");
     std::env::set_var("HOME", &temp_home);
+    std::env::set_var("XDG_CONFIG_HOME", temp_home.join(".config"));
+    std::env::set_var("XDG_DATA_HOME", temp_home.join(".local/share"));
 
     let cli_install = Cli {
         config: Some(tmp_cfg.clone()),
+        json: false,
         command: Some(Commands::Install),
     };
     assert!(cli::run_with_cli(cli_install).await.is_ok());
 
     let cli_uninstall = Cli {
         config: Some(tmp_cfg.clone()),
+        json: false,
         command: Some(Commands::Uninstall),
     };
     assert!(cli::run_with_cli(cli_uninstall).await.is_ok());
 
-    if let Some(h) = orig_home {
-        std::env::set_var("HOME", h);
+    match orig_home {
+        Some(h) => std::env::set_var("HOME", h),
+        None => std::env::remove_var("HOME"),
+    }
+    match orig_xdg_cfg {
+        Some(v) => std::env::set_var("XDG_CONFIG_HOME", v),
+        None => std::env::remove_var("XDG_CONFIG_HOME"),
+    }
+    match orig_xdg_data {
+        Some(v) => std::env::set_var("XDG_DATA_HOME", v),
+        None => std::env::remove_var("XDG_DATA_HOME"),
     }
     let _ = std::fs::remove_dir_all(&temp_home);
 
+    let _ = std::fs::remove_file(tmp_cfg);
+}
+
+#[tokio::test]
+async fn test_run_with_cli_serve_and_pid_cleanup() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    drop(listener);
+
+    let tmp_cfg =
+        std::env::temp_dir().join(format!("soundthis_cli_serve_{}.toml", std::process::id()));
+    std::fs::write(&tmp_cfg, "port = 9697\nhost = \"127.0.0.1\"\n").unwrap();
+
+    let cfg_path = tmp_cfg.clone();
+    let handle = tokio::spawn(async move {
+        let _ = cli::run_with_cli(Cli {
+            config: Some(cfg_path),
+            json: false,
+            command: Some(Commands::Serve {
+                port: Some(port),
+                host: Some("127.0.0.1".into()),
+                https: false,
+            }),
+        })
+        .await;
+    });
+
+    let mut online = false;
+    for _ in 0..20 {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        if cli::check_server_running(port).await {
+            online = true;
+            break;
+        }
+    }
+    assert!(
+        online,
+        "Serve subcommand should bind and respond on /health"
+    );
+
+    handle.abort();
     let _ = std::fs::remove_file(tmp_cfg);
 }

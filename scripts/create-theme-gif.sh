@@ -63,14 +63,16 @@ CARD_Y=$(( MON_Y + 31 ))
 CARD_GEOM="${CARD_X},${CARD_Y} 360x324"
 
 # 4. Ensure server is active
+PORT="${SOUNDTHIS_PORT:-9697}"
 SERVER_SPAWNED=0
-if ! curl -fsS --max-time 1 http://127.0.0.1:9697/api/status >/dev/null 2>&1; then
-  echo "ℹ️ Starting background SoundThis server on port 9697..."
-  "$BIN" serve --port 9697 &
+CURRENT_APP_PID=""
+if ! curl -kfsS --max-time 1 "http://127.0.0.1:${PORT}/api/v1/status" >/dev/null 2>&1; then
+  echo "ℹ️ Starting background SoundThis server on port ${PORT}..." >&2
+  "$BIN" serve --port "$PORT" &
   SERVER_PID=$!
   SERVER_SPAWNED=1
   for _ in $(seq 1 30); do
-    if curl -fsS --max-time 1 http://127.0.0.1:9697/api/status >/dev/null 2>&1; then
+    if curl -kfsS --max-time 1 "http://127.0.0.1:${PORT}/api/v1/status" >/dev/null 2>&1; then
       break
     fi
     sleep 0.1
@@ -79,18 +81,20 @@ fi
 
 # 5. Save original theme and set trap
 ORIGINAL_THEME=$(omarchy theme current)
-echo "📌 Saved original desktop theme: $ORIGINAL_THEME"
+echo "📌 Saved original desktop theme: $ORIGINAL_THEME" >&2
 
 cleanup() {
-  echo "🧹 Cleaning up..."
+  echo "🧹 Cleaning up..." >&2
   if [ -n "${ORIGINAL_THEME:-}" ]; then
-    echo "🔄 Restoring original theme: $ORIGINAL_THEME"
+    echo "🔄 Restoring original theme: $ORIGINAL_THEME" >&2
     omarchy theme set "$ORIGINAL_THEME" >/dev/null 2>&1 || true
   fi
   if [ "$SERVER_SPAWNED" -eq 1 ] && [ -n "${SERVER_PID:-}" ]; then
     kill "$SERVER_PID" 2>/dev/null || true
   fi
-  pkill -f "soundthis app" 2>/dev/null || true
+  if [ -n "${CURRENT_APP_PID:-}" ]; then
+    kill "$CURRENT_APP_PID" 2>/dev/null || true
+  fi
   rm -rf "$TMP_DIR"
 }
 trap cleanup EXIT INT TERM
@@ -108,15 +112,16 @@ capture_theme_frame() {
   omarchy theme set "$theme"
   sleep 1.6
 
-  local toml_path="$HOME/.local/state/omarchy/current/theme/colors.toml"
-  local bg=$(grep -E '^\s*background\s*=' "$toml_path" | head -n1 | cut -d'"' -f2 || echo "#1a1b26")
-  local fg=$(grep -E '^\s*foreground\s*=' "$toml_path" | head -n1 | cut -d'"' -f2 || echo "#c0caf5")
-  local accent=$(grep -E '^\s*accent\s*=' "$toml_path" | head -n1 | cut -d'"' -f2 || echo "#7aa2f7")
-  local dark_bg=$(grep -E '^\s*dark_background\s*=' "$toml_path" | head -n1 | cut -d'"' -f2 || echo "#16161e")
+  local toml_path="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/current/theme/colors.toml"
+  local bg fg accent dark_bg
+  bg=$(grep -E '^\s*background\s*=' "$toml_path" | head -n1 | cut -d'"' -f2 || echo "#1a1b26")
+  fg=$(grep -E '^\s*foreground\s*=' "$toml_path" | head -n1 | cut -d'"' -f2 || echo "#c0caf5")
+  accent=$(grep -E '^\s*accent\s*=' "$toml_path" | head -n1 | cut -d'"' -f2 || echo "#7aa2f7")
+  dark_bg=$(grep -E '^\s*dark_background\s*=' "$toml_path" | head -n1 | cut -d'"' -f2 || echo "#16161e")
 
   # 6A. Capture Web Client using external Playwright runner
-  echo "   [1/3] Capturing Web Client..."
-  node "${ROOT_DIR}/web/scripts/capture-panel.mjs" 9697 "${TMP_DIR}/web_panel.png" 400 600
+  echo "   [1/3] Capturing Web Client..." >&2
+  node "${ROOT_DIR}/web/scripts/capture-panel.mjs" "$PORT" "${TMP_DIR}/web_panel.png" 400 600
 
   # 6B. Capture Omarchy Bar Widget
   echo "   [2/3] Capturing Omarchy Bar Widget..."
@@ -127,13 +132,14 @@ capture_theme_frame() {
   magick -size 400x600 xc:"$bg" "${TMP_DIR}/widget_raw.png" -gravity center -composite "${TMP_DIR}/widget_panel.png"
 
   # 6C. Capture Native Desktop App
-  echo "   [3/3] Capturing Desktop App..."
+  echo "   [3/3] Capturing Desktop App..." >&2
   omarchy notification dismiss "crashed" 2>/dev/null || true
   "$BIN" app &
   local app_pid=$!
+  CURRENT_APP_PID="$app_pid"
   local app_geom=""
   for _ in $(seq 1 40); do
-    app_geom=$(hyprctl clients -j 2>/dev/null | jq -r '.[] | select(.initialClass == "com.omarchy.soundthis" or .class == "com.omarchy.soundthis") | "\(.at[0]),\(.at[1]) \(.size[0])x\(.size[1])"' | head -n1 || true)
+    app_geom=$(hyprctl clients -j 2>/dev/null | jq -r '.[] | select(.initialClass == "io.github.rodvieirasilva.soundthis" or .class == "io.github.rodvieirasilva.soundthis") | "\(.at[0]),\(.at[1]) \(.size[0])x\(.size[1])"' | head -n1 || true)
     [ -n "$app_geom" ] && break
     sleep 0.1
   done
@@ -141,6 +147,7 @@ capture_theme_frame() {
   grim -g "$app_geom" "${TMP_DIR}/app_raw.png"
   kill "$app_pid" 2>/dev/null || true
   wait "$app_pid" 2>/dev/null || true
+  CURRENT_APP_PID=""
   magick -size 400x600 xc:"$bg" \( "${TMP_DIR}/app_raw.png" -resize 400x600 \) -gravity center -composite "${TMP_DIR}/app_panel.png"
 
   # 6D. Add header badges above each column

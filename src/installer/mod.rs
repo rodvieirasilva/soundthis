@@ -1,5 +1,6 @@
 pub mod systemd;
 
+use crate::config::{atomic_write, dirs_home, xdg_config_home, xdg_data_home};
 use crate::error::SoundThisError;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -9,6 +10,7 @@ use tracing::info;
 
 pub const PLUGIN_MANIFEST: &str = include_str!("../../plugin/manifest.json");
 pub const PLUGIN_PANEL_QML: &str = include_str!("../../plugin/Panel.qml");
+pub const THEME_SET_HOOK: &str = include_str!("../../plugin/theme-set-hook.sh");
 pub const SERVICE_TEMPLATE: &str = include_str!("../../systemd/soundthis.service.template");
 pub const DESKTOP_TEMPLATE: &str = include_str!("../../pkg/soundthis.desktop");
 pub const ICON_SVG: &str = include_str!("../../pkg/soundthis.svg");
@@ -46,6 +48,15 @@ impl Installer {
         if !PLUGIN_PANEL_QML.contains("Panel") || !PLUGIN_PANEL_QML.contains("soundthis") {
             return Err(SoundThisError::Installer(
                 "Plugin Panel.qml appears incomplete or corrupted".into(),
+            ));
+        }
+
+        // Validate theme-set hook script
+        if !THEME_SET_HOOK.starts_with("#!/usr/bin/env bash")
+            || !THEME_SET_HOOK.contains("/api/v1/theme/reload")
+        {
+            return Err(SoundThisError::Installer(
+                "Theme-set hook template appears incomplete or corrupted".into(),
             ));
         }
 
@@ -88,10 +99,11 @@ impl Installer {
     }
 
     pub fn install() -> Result<(), SoundThisError> {
-        let home = Self::home_dir();
+        let config_dir = xdg_config_home();
+        let data_dir = xdg_data_home();
         let bin_path = Self::resolve_bin_path();
         let manage = !systemd::is_test_or_ci();
-        Self::install_to(&home, &bin_path, manage)?;
+        Self::install_to_dirs(&config_dir, &data_dir, &bin_path, manage)?;
 
         println!("\n✅ SoundThis successfully installed!");
         println!("   Desktop: Launch from application menu or run `soundthis`");
@@ -106,15 +118,28 @@ impl Installer {
         bin_path: &Path,
         manage_systemd: bool,
     ) -> Result<(), SoundThisError> {
+        Self::install_to_dirs(
+            &home.join(".config"),
+            &home.join(".local/share"),
+            bin_path,
+            manage_systemd,
+        )
+    }
+
+    pub fn install_to_dirs(
+        config_home: &Path,
+        data_home: &Path,
+        bin_path: &Path,
+        manage_systemd: bool,
+    ) -> Result<(), SoundThisError> {
         Self::validate_templates()?;
         info!("Installing SoundThis using binary: {}", bin_path.display());
 
         // 1. Install user systemd service
-        let systemd_dir = home.join(".config/systemd/user");
-        fs::create_dir_all(&systemd_dir)?;
+        let systemd_dir = config_home.join("systemd/user");
         let service_file = systemd_dir.join("soundthis.service");
         let service_content = SERVICE_TEMPLATE.replace("%BIN_PATH%", &bin_path.to_string_lossy());
-        fs::write(&service_file, service_content)?;
+        atomic_write(&service_file, service_content.as_bytes())?;
         info!("Wrote systemd unit to {}", service_file.display());
 
         if manage_systemd {
@@ -122,14 +147,16 @@ impl Installer {
         }
 
         // 2. Install Omarchy plugin
-        let plugin_dir = home.join(".config/omarchy/plugins/soundthis");
-        fs::create_dir_all(&plugin_dir)?;
-        fs::write(plugin_dir.join("manifest.json"), PLUGIN_MANIFEST)?;
-        fs::write(plugin_dir.join("Panel.qml"), PLUGIN_PANEL_QML)?;
+        let plugin_dir = config_home.join("omarchy/plugins/soundthis");
+        atomic_write(
+            &plugin_dir.join("manifest.json"),
+            PLUGIN_MANIFEST.as_bytes(),
+        )?;
+        atomic_write(&plugin_dir.join("Panel.qml"), PLUGIN_PANEL_QML.as_bytes())?;
         info!("Installed Omarchy plugin files to {}", plugin_dir.display());
 
-        // 3. Register widget in Omarchy shell.json
-        let shell_config_file = home.join(".config/omarchy/shell.json");
+        // 3. Register widget in Omarchy shell.json (atomic write)
+        let shell_config_file = config_home.join("omarchy/shell.json");
         if shell_config_file.exists() {
             if let Ok(content) = fs::read_to_string(&shell_config_file) {
                 if let Ok(mut json) = serde_json::from_str::<serde_json::Value>(&content) {
@@ -147,7 +174,7 @@ impl Installer {
                             let soundthis_val = serde_json::json!({ "id": "soundthis" });
                             right_layout.insert(0, soundthis_val);
                             if let Ok(updated) = serde_json::to_string_pretty(&json) {
-                                let _ = fs::write(&shell_config_file, updated);
+                                let _ = atomic_write(&shell_config_file, updated.as_bytes());
                                 info!("Added soundthis widget to bar.layout.right in shell.json");
                             }
                         }
@@ -157,30 +184,26 @@ impl Installer {
         }
 
         // 4. Install desktop entry and icon
-        let apps_dir = home.join(".local/share/applications");
-        fs::create_dir_all(&apps_dir)?;
+        let apps_dir = data_home.join("applications");
         let desktop_file = apps_dir.join("soundthis.desktop");
         let desktop_content =
             DESKTOP_TEMPLATE.replace("/usr/bin/soundthis", &bin_path.to_string_lossy());
-        fs::write(&desktop_file, desktop_content)?;
+        atomic_write(&desktop_file, desktop_content.as_bytes())?;
         info!("Installed desktop entry to {}", desktop_file.display());
 
-        let icons_dir = home.join(".local/share/icons/hicolor/scalable/apps");
-        fs::create_dir_all(&icons_dir)?;
+        let icons_dir = data_home.join("icons/hicolor/scalable/apps");
         let icon_file = icons_dir.join("soundthis.svg");
-        fs::write(&icon_file, ICON_SVG)?;
+        atomic_write(&icon_file, ICON_SVG.as_bytes())?;
         info!("Installed icon to {}", icon_file.display());
 
         let _ = Command::new("update-desktop-database")
             .arg(&apps_dir)
             .status();
 
-        // 5. Install Omarchy theme change hook
-        let hooks_dir = home.join(".config/omarchy/hooks/theme-set.d");
-        if fs::create_dir_all(&hooks_dir).is_ok() {
-            let hook_file = hooks_dir.join("soundthis");
-            let hook_content = "#!/usr/bin/env bash\ncurl -s -X POST http://127.0.0.1:9697/api/v1/theme/reload >/dev/null 2>&1 || true\n";
-            let _ = fs::write(&hook_file, hook_content);
+        // 5. Install Omarchy theme change hook from external template
+        let hooks_dir = config_home.join("omarchy/hooks/theme-set.d");
+        let hook_file = hooks_dir.join("soundthis");
+        if atomic_write(&hook_file, THEME_SET_HOOK.as_bytes()).is_ok() {
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
@@ -205,21 +228,34 @@ impl Installer {
     }
 
     pub fn uninstall() -> Result<(), SoundThisError> {
-        let home = Self::home_dir();
+        let config_dir = xdg_config_home();
+        let data_dir = xdg_data_home();
         let manage = !systemd::is_test_or_ci();
-        Self::uninstall_from(&home, manage)?;
+        Self::uninstall_from_dirs(&config_dir, &data_dir, manage)?;
         println!("\n🗑️ SoundThis successfully uninstalled!\n");
         Ok(())
     }
 
     pub fn uninstall_from(home: &Path, manage_systemd: bool) -> Result<(), SoundThisError> {
+        Self::uninstall_from_dirs(
+            &home.join(".config"),
+            &home.join(".local/share"),
+            manage_systemd,
+        )
+    }
+
+    pub fn uninstall_from_dirs(
+        config_home: &Path,
+        data_home: &Path,
+        manage_systemd: bool,
+    ) -> Result<(), SoundThisError> {
         info!("Uninstalling SoundThis...");
 
         // 1. Stop systemd daemon
         if manage_systemd {
             let _ = SystemdManager::stop_and_disable("soundthis.service");
         }
-        let service_file = home.join(".config/systemd/user/soundthis.service");
+        let service_file = config_home.join("systemd/user/soundthis.service");
         if service_file.exists() {
             let _ = fs::remove_file(&service_file);
             if manage_systemd {
@@ -229,36 +265,37 @@ impl Installer {
         }
 
         // 2. Remove plugin files
-        let plugin_dir = home.join(".config/omarchy/plugins/soundthis");
+        let plugin_dir = config_home.join("omarchy/plugins/soundthis");
         if plugin_dir.exists() {
             let _ = fs::remove_dir_all(&plugin_dir);
             info!("Removed {}", plugin_dir.display());
         }
 
         // 3. Remove desktop entry and icon
-        let desktop_file = home.join(".local/share/applications/soundthis.desktop");
+        let apps_dir = data_home.join("applications");
+        let desktop_file = apps_dir.join("soundthis.desktop");
         if desktop_file.exists() {
             let _ = fs::remove_file(&desktop_file);
             info!("Removed {}", desktop_file.display());
             let _ = Command::new("update-desktop-database")
-                .arg(home.join(".local/share/applications"))
+                .arg(&apps_dir)
                 .status();
         }
-        let icon_file = home.join(".local/share/icons/hicolor/scalable/apps/soundthis.svg");
+        let icon_file = data_home.join("icons/hicolor/scalable/apps/soundthis.svg");
         if icon_file.exists() {
             let _ = fs::remove_file(&icon_file);
             info!("Removed {}", icon_file.display());
         }
 
         // 4. Remove Omarchy theme-set hook
-        let hook_file = home.join(".config/omarchy/hooks/theme-set.d/soundthis");
+        let hook_file = config_home.join("omarchy/hooks/theme-set.d/soundthis");
         if hook_file.exists() {
             let _ = fs::remove_file(&hook_file);
             info!("Removed {}", hook_file.display());
         }
 
-        // 5. Remove from Omarchy shell.json
-        let shell_config_file = home.join(".config/omarchy/shell.json");
+        // 5. Remove from Omarchy shell.json (atomic write)
+        let shell_config_file = config_home.join("omarchy/shell.json");
         if shell_config_file.exists() {
             if let Ok(content) = fs::read_to_string(&shell_config_file) {
                 if let Ok(mut json) = serde_json::from_str::<serde_json::Value>(&content) {
@@ -273,7 +310,7 @@ impl Installer {
                                 && item.get("id").and_then(|v| v.as_str()) != Some("soundthis")
                         });
                         if let Ok(updated) = serde_json::to_string_pretty(&json) {
-                            let _ = fs::write(&shell_config_file, updated);
+                            let _ = atomic_write(&shell_config_file, updated.as_bytes());
                             info!("Removed soundthis widget from shell.json");
                         }
                     }
@@ -291,8 +328,4 @@ impl Installer {
 
         Ok(())
     }
-}
-
-fn dirs_home() -> Option<PathBuf> {
-    std::env::var_os("HOME").map(PathBuf::from)
 }

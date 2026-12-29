@@ -1,0 +1,26 @@
+# SoundThis
+
+> Ultra-low latency, real-time desktop audio streaming server for Omarchy Linux.
+
+## Documentation & Specs
+
+- [OpenAPI 3.1 JSON](/openapi.json): Machine-readable API specification
+- [Swagger UI](/swagger-ui/): Interactive API explorer
+- [Repository](https://github.com/rodvieirasilva/soundthis): Source code, releases, and documentation
+
+## Core Endpoints
+
+- `GET /health` / `GET /healthz`: Liveness probe (`200 OK`)
+- `GET /readyz`: Readiness probe (`200 READY` or `503 NOT_READY` when audio capture is unavailable)
+- `GET /version`: Build metadata (version, git SHA, UTC build timestamp, release URL)
+- `GET /api/v1/status`: Server status, audio streaming state, LAN URL, and connected listeners
+- `POST /api/v1/toggle`: Toggle audio streaming on/off
+- `POST /api/v1/enable`: Enable audio streaming
+- `POST /api/v1/disable`: Disable (mute) audio streaming
+- `GET /api/v1/theme`: Current Omarchy color palette
+- `POST /api/v1/theme/reload`: Reload theme from disk and push via WebSocket
+- `GET /api/v1/qr.svg`: Dynamic QR code SVG for mobile connection
+- `POST /api/v1/copy`: Copy LAN URL to host clipboard
+- `GET /api/v1/config/keep_streaming`: Read desktop keep-streaming preference
+- `POST /api/v1/config/keep_streaming`: Update desktop keep-streaming preference
+- `GET /ws`: WebSocket stream (48kHz stereo 16-bit PCM binary audio + JSON telemetry)

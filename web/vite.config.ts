@@ -21,8 +21,19 @@ function inlineSvgPlugin(): Plugin {
   };
 }
 
+function stripTestIdsPlugin(): Plugin {
+  return {
+    name: "strip-test-ids-plugin",
+    enforce: "post",
+    transformIndexHtml(html) {
+      if (process.env.STRIP_TEST_IDS !== "1") return html;
+      return html.replace(/\s+data-testid=["'][^"']*["']/gi, "");
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [inlineSvgPlugin(), viteSingleFile()],
+  plugins: [inlineSvgPlugin(), stripTestIdsPlugin(), viteSingleFile()],
   test: {
     environment: "jsdom",
     include: ["src/**/*.test.ts"],

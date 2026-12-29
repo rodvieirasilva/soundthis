@@ -6,18 +6,72 @@ pub mod ws;
 use crate::audio::AudioBroadcaster;
 use crate::config::ServerConfig;
 use crate::error::SoundThisError;
-use crate::state::AppState;
+use crate::state::{AppState, APP_VERSION, BUILD_TIME_UTC, GIT_SHA};
 use axum::{
-    http::HeaderValue,
+    extract::Request,
+    http::{header, HeaderName, HeaderValue},
+    middleware::{self, Next},
+    response::Response,
     routing::{any, get, post},
     Router,
 };
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
 use tower_http::cors::{Any, CorsLayer};
+use tower_http::trace::TraceLayer;
 use tracing::info;
 use utoipa::OpenApi;
 use utoipa_swagger_ui::SwaggerUi;
+
+const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ws: wss:; font-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'self'";
+
+async fn security_headers_middleware(req: Request, next: Next) -> Response {
+    let mut res = next.run(req).await;
+    let headers = res.headers_mut();
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
+    headers.insert(
+        HeaderName::from_static("x-frame-options"),
+        HeaderValue::from_static("SAMEORIGIN"),
+    );
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(CONTENT_SECURITY_POLICY),
+    );
+    res
+}
+
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+
+    #[cfg(unix)]
+    let terminate = async {
+        if let Ok(mut sigterm) =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        {
+            sigterm.recv().await;
+        } else {
+            std::future::pending::<()>().await;
+        }
+    };
+
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        _ = ctrl_c => info!("Received SIGINT; initiating graceful shutdown..."),
+        _ = terminate => info!("Received SIGTERM; initiating graceful shutdown..."),
+    }
+}
 
 pub fn build_app(
     state: AppState,
@@ -75,12 +129,16 @@ pub fn build_app(
         .route("/openapi.json", get(openapi::handle_openapi_json))
         .route("/swagger", get(openapi::handle_swagger_redirect))
         .route("/swagger/", get(openapi::handle_swagger_redirect))
-        // Web UI and assets
+        // Web UI, assets, health, and discovery
         .route("/", get(http::handle_index))
         .route("/favicon.svg", get(http::handle_favicon_svg))
         .route("/favicon.ico", get(http::handle_favicon_ico))
         .route("/favicon-{file}", get(http::handle_favicon_fallback))
+        .route("/llms.txt", get(http::handle_llms_txt))
         .route("/health", get(http::handle_health))
+        .route("/healthz", get(http::handle_healthz))
+        .route("/readyz", get(http::handle_readyz))
+        .route("/version", get(http::handle_version))
         // Versioned API v1 routes
         .route("/api/v1/status", get(http::handle_api_status))
         .route("/api/v1/theme", get(http::handle_api_theme))
@@ -102,7 +160,9 @@ pub fn build_app(
         // WebSocket streaming route
         .route("/ws", get(ws::handle_ws))
         .with_state(state_with_broadcaster)
+        .layer(middleware::from_fn(security_headers_middleware))
         .layer(cors)
+        .layer(TraceLayer::new_for_http())
 }
 
 pub async fn run_server(
@@ -118,7 +178,7 @@ pub async fn run_server(
 
     let scheme = config.protocol.scheme();
     info!(
-        "SoundThis listening on {scheme}://{}:{} (LAN: {scheme}://{}:{})",
+        "SoundThis v{APP_VERSION} ({GIT_SHA}, built {BUILD_TIME_UTC}) listening on {scheme}://{}:{} (LAN: {scheme}://{}:{})",
         config.host, config.port, state.lan_ip, config.port
     );
 
@@ -129,10 +189,20 @@ pub async fn run_server(
             .await
             .map_err(|e| SoundThisError::Network(format!("Invalid TLS configuration: {e}")))?;
 
-        axum_server::bind_rustls(bind_addr, tls_config)
+        let handle = axum_server::Handle::new();
+        let shutdown_handle = handle.clone();
+        let shutdown_task = tokio::spawn(async move {
+            shutdown_signal().await;
+            shutdown_handle.graceful_shutdown(Some(Duration::from_secs(5)));
+        });
+
+        let result = axum_server::bind_rustls(bind_addr, tls_config)
+            .handle(handle)
             .serve(app.into_make_service_with_connect_info::<SocketAddr>())
             .await
-            .map_err(|e| SoundThisError::Network(format!("HTTPS server error: {e}")))?;
+            .map_err(|e| SoundThisError::Network(format!("HTTPS server error: {e}")));
+        shutdown_task.abort();
+        result?;
     } else {
         let listener = tokio::net::TcpListener::bind(&bind_addr)
             .await
@@ -142,6 +212,7 @@ pub async fn run_server(
             listener,
             app.into_make_service_with_connect_info::<SocketAddr>(),
         )
+        .with_graceful_shutdown(shutdown_signal())
         .await
         .map_err(|e| SoundThisError::Network(format!("HTTP server error: {e}")))?;
     }

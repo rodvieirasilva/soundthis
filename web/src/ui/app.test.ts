@@ -237,7 +237,7 @@ describe("SoundThisApp", () => {
     expect(roundRectSpy).toHaveBeenCalled();
     const calls = roundRectSpy.mock.calls;
     expect(calls.length).toBeGreaterThan(0);
-    const bumpingBars = calls.filter((args: [number, number, number, number]) => args[3] > 4);
+    const bumpingBars = calls.filter((args: unknown[]) => Number(args[3]) > 4);
     expect(bumpingBars.length).toBeGreaterThan(0);
 
     // 3. Simulate audio / websocket disconnection
@@ -250,7 +250,7 @@ describe("SoundThisApp", () => {
     roundRectSpy.mockClear();
     (visualizer as unknown as { draw: () => void }).draw();
     const callsWhileDisconnected = roundRectSpy.mock.calls;
-    const activeDisconnectedBars = callsWhileDisconnected.filter((args: [number, number, number, number]) => args[3] > 4);
+    const activeDisconnectedBars = callsWhileDisconnected.filter((args: unknown[]) => Number(args[3]) > 4);
     expect(activeDisconnectedBars.length).toBe(0);
 
     // 4. Simulate reconnection
@@ -266,7 +266,7 @@ describe("SoundThisApp", () => {
     roundRectSpy.mockClear();
     (visualizer as unknown as { draw: () => void }).draw();
     const callsAfterReconnect = roundRectSpy.mock.calls;
-    const activeReconnectedBars = callsAfterReconnect.filter((args: [number, number, number, number]) => args[3] > 4);
+    const activeReconnectedBars = callsAfterReconnect.filter((args: unknown[]) => Number(args[3]) > 4);
     expect(activeReconnectedBars.length).toBeGreaterThan(0);
 
     getByteFreqSpy.mockRestore();
@@ -287,5 +287,28 @@ describe("SoundThisApp", () => {
     await (app as unknown as { togglePlayback: () => Promise<void> }).togglePlayback();
     (app as unknown as { handleAudioData: (b: ArrayBuffer) => void }).handleAudioData(buffer);
     expect(player.getStats().packetsReceived).toBe(1);
+    app.destroy();
+  });
+
+  it("should update aria-pressed on visualizer buttons and clean up listeners on destroy", () => {
+    const app = new SoundThisApp();
+    app.init();
+
+    const waveBtn = document.querySelector<HTMLButtonElement>('.viz-btn[data-mode="wave"]')!;
+    const barsBtn = document.querySelector<HTMLButtonElement>('.viz-btn[data-mode="bars"]')!;
+    expect(barsBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(waveBtn.getAttribute("aria-pressed")).toBe("false");
+
+    waveBtn.click();
+    expect(waveBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(barsBtn.getAttribute("aria-pressed")).toBe("false");
+
+    const removeWinSpy = vi.spyOn(window, "removeEventListener");
+    const removeDocSpy = vi.spyOn(document, "removeEventListener");
+    app.destroy();
+    expect(removeWinSpy).toHaveBeenCalledWith("focus", expect.any(Function));
+    expect(removeDocSpy).toHaveBeenCalledWith("visibilitychange", expect.any(Function));
+    removeWinSpy.mockRestore();
+    removeDocSpy.mockRestore();
   });
 });

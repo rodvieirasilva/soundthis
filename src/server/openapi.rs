@@ -5,6 +5,10 @@ use utoipa::OpenApi;
 #[openapi(
     paths(
         crate::server::http::handle_health,
+        crate::server::http::handle_healthz,
+        crate::server::http::handle_readyz,
+        crate::server::http::handle_version,
+        crate::server::http::handle_llms_txt,
         crate::server::http::handle_api_status,
         crate::server::http::handle_api_toggle,
         crate::server::http::handle_api_enable,
@@ -31,6 +35,7 @@ use utoipa::OpenApi;
             crate::server::http::KeepStreamingResponse,
             crate::server::http::KeepStreamingPayload,
             crate::server::http::SetKeepStreamingResponse,
+            crate::server::http::VersionResponse,
         )
     ),
     tags(

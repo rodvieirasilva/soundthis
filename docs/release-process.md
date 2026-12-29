@@ -69,7 +69,7 @@ A new version requires updating the version string across coordinated files:
 | `Cargo.lock` | Root package entry | Run `cargo check` to update |
 | `src/state.rs` | `StatusResponse` OpenAPI schema | Update `#[schema(example = "X.Y.Z")]` |
 | `web/package.json` | `"version"` | Update to `"X.Y.Z"` |
-| `web/index.html` | `<meta name="version">` | Update `content="vX.Y.Z"` |
+| `web/index.html` | Footer `<a ... data-testid="version-link">` | Update release tag URL and link text to `vX.Y.Z` |
 | `plugin/manifest.json` | `"version"` | Update to `"X.Y.Z"` |
 | `plugin/Panel.qml` | Hero subtitle `text` | Update to `"SoundThis vX.Y.Z"` |
 | `pkg/PKGBUILD` | `pkgver` & `pkgrel` | Update `pkgver=X.Y.Z` and reset `pkgrel=1` |

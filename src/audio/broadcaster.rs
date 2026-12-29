@@ -7,9 +7,18 @@ use tokio::sync::broadcast;
 use tracing::info;
 
 #[cfg(test)]
-const RETRY_DELAY_MS: u64 = 20;
+const INITIAL_RETRY_DELAY_MS: u64 = 10;
 #[cfg(not(test))]
-const RETRY_DELAY_MS: u64 = 1000;
+const INITIAL_RETRY_DELAY_MS: u64 = 500;
+
+#[cfg(test)]
+const MAX_RETRY_DELAY_MS: u64 = 80;
+#[cfg(not(test))]
+const MAX_RETRY_DELAY_MS: u64 = 10_000;
+
+pub fn next_backoff_ms(current_ms: u64, max_ms: u64) -> u64 {
+    current_ms.saturating_mul(2).min(max_ms)
+}
 
 pub struct AudioBroadcaster {
     sender: broadcast::Sender<Arc<Vec<u8>>>,
@@ -47,10 +56,17 @@ impl AudioBroadcaster {
 
         tokio::spawn(async move {
             info!("Starting audio capture & broadcast loop...");
+            let mut retry_delay_ms = INITIAL_RETRY_DELAY_MS;
             loop {
                 match source.start().await {
                     Ok(mut rx) => {
+                        state.set_audio_ready(true);
+                        let mut received_any = false;
                         while let Some(chunk) = rx.recv().await {
+                            if !received_any {
+                                received_any = true;
+                                retry_delay_ms = INITIAL_RETRY_DELAY_MS;
+                            }
                             // Only broadcast audio if server enabled
                             if state.is_enabled() {
                                 let arc_chunk = Arc::new(chunk);
@@ -59,13 +75,20 @@ impl AudioBroadcaster {
                             }
                         }
                         let _ = source.stop().await;
-                        tracing::warn!("Audio capture stream ended; restarting...");
+                        state.set_audio_ready(false);
+                        tracing::warn!(
+                            "Audio capture stream ended; restarting in {retry_delay_ms}ms..."
+                        );
                     }
                     Err(e) => {
-                        tracing::error!("Failed to start audio source: {e}; retrying...");
+                        state.set_audio_ready(false);
+                        tracing::error!(
+                            "Failed to start audio source: {e}; retrying in {retry_delay_ms}ms..."
+                        );
                     }
                 }
-                tokio::time::sleep(tokio::time::Duration::from_millis(RETRY_DELAY_MS)).await;
+                tokio::time::sleep(tokio::time::Duration::from_millis(retry_delay_ms)).await;
+                retry_delay_ms = next_backoff_ms(retry_delay_ms, MAX_RETRY_DELAY_MS);
             }
         });
 
@@ -147,5 +170,13 @@ mod tests {
             .expect("Timeout waiting for recovered chunk")
             .expect("Recv error");
         assert_eq!(*chunk, vec![42]);
+    }
+
+    #[test]
+    fn test_next_backoff_ms_exponential_cap() {
+        assert_eq!(next_backoff_ms(500, 10_000), 1_000);
+        assert_eq!(next_backoff_ms(1_000, 10_000), 2_000);
+        assert_eq!(next_backoff_ms(8_000, 10_000), 10_000);
+        assert_eq!(next_backoff_ms(10_000, 10_000), 10_000);
     }
 }
