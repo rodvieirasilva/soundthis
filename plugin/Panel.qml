@@ -25,7 +25,7 @@ Panel {
   property string protocol: "http"
   property int port: 9697
   property string serverUrl: ""
-  property string version: "0.6.0"
+  property string version: "0.7.0"
 
   readonly property color foreground: bar ? bar.barForeground : Commons.Color.foreground
   readonly property string clientUrl: serverUrl !== "" ? serverUrl : (protocol + "://" + lanIp + ":" + port)

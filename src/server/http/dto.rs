@@ -47,13 +47,13 @@ pub struct SetKeepStreamingResponse {
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, utoipa::ToSchema, PartialEq, Eq)]
 pub struct VersionResponse {
-    #[schema(example = "0.6.0")]
+    #[schema(example = "0.7.0")]
     pub version: &'static str,
     #[schema(example = "93c1391")]
     pub git_sha: &'static str,
     #[schema(example = "2026-12-28T00:00:00Z")]
     pub build_time_utc: &'static str,
-    #[schema(example = "https://github.com/rodvieirasilva/soundthis/releases/tag/v0.6.0")]
+    #[schema(example = "https://github.com/rodvieirasilva/soundthis/releases/tag/v0.7.0")]
     pub release_url: String,
 }
 

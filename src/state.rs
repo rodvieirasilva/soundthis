@@ -46,7 +46,7 @@ pub struct StatusResponse {
     pub online: bool,
     #[schema(example = true)]
     pub enabled: bool,
-    #[schema(example = "0.6.0")]
+    #[schema(example = "0.7.0")]
     pub version: &'static str,
     #[schema(example = "93c1391")]
     pub git_sha: &'static str,
