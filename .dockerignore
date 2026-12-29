@@ -5,7 +5,8 @@ web/dist/
 .github/
 .gemini/
 tests/
-docs/
+docs/*
+!docs/llms.txt
 *.png
 *.jpg
 *.svg
