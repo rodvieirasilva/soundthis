@@ -48,7 +48,7 @@ trap cleanup EXIT INT TERM
 # 4. Wait for the GTK4 window to appear on Hyprland
 GEOM=""
 for _ in $(seq 1 40); do
-  GEOM=$(hyprctl clients -j 2>/dev/null | jq -r '.[] | select(.initialClass == "com.omarchy.soundthis" or .class == "com.omarchy.soundthis") | "\(.at[0]),\(.at[1]) \(.size[0])x\(.size[1])"' | head -n1 || true)
+  GEOM=$(hyprctl clients -j 2>/dev/null | jq -r '.[] | select(.initialClass == "io.github.rodvieirasilva.soundthis" or .class == "io.github.rodvieirasilva.soundthis") | "\(.at[0]),\(.at[1]) \(.size[0])x\(.size[1])"' | head -n1 || true)
   if [ -n "$GEOM" ]; then
     break
   fi

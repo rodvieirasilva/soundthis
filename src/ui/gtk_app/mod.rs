@@ -40,7 +40,7 @@ pub fn run_gtk_app_with_config(config: &ServerConfig) -> Result<(), Box<dyn std:
     let _guard = PidGuard(pid_file);
 
     let app = adw::Application::builder()
-        .application_id("com.omarchy.soundthis")
+        .application_id("io.github.rodvieirasilva.soundthis")
         .build();
 
     let cfg_rc = Rc::new(config.clone());
