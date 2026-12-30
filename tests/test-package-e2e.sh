@@ -178,6 +178,79 @@ bash -c "
   pre_remove
   post_remove
 "
+
+# Verify _link_user_plugin preserves custom symlinks and _enable_omarchy_plugin stops early
+bash -c '
+  set -euo pipefail
+  source "'"$REPO_ROOT"'/pkg/soundthis.install"
+
+  # Ensure _run_omarchy_shell_ipc does not pass -q (which suppresses stdout and exit status)
+  if grep -q "omarchy-shell -q" "'"$REPO_ROOT"'/pkg/soundthis.install"; then
+    echo "omarchy-shell must not be invoked with -q in _run_omarchy_shell_ipc" >&2
+    exit 1
+  fi
+
+  tmp_home=$(mktemp -d)
+  trap "rm -rf \"$tmp_home\"" EXIT
+  custom_target="$tmp_home/my-custom-plugin"
+  mkdir -p "$custom_target" "$tmp_home/.config/omarchy/plugins"
+
+  # Run sudo as a passthrough in sandboxed rootless test
+  sudo() {
+    if [[ "${1:-}" == "-u" ]]; then shift 2; fi
+    "$@"
+  }
+
+  # 1. Existing custom symlink must not be overwritten or unlinked
+  ln -s "$custom_target" "$tmp_home/.config/omarchy/plugins/soundthis"
+  _link_user_plugin "tester" "$tmp_home"
+  [[ "$(readlink "$tmp_home/.config/omarchy/plugins/soundthis")" == "$custom_target" ]] || {
+    echo "Custom plugin symlink was overwritten" >&2
+    exit 1
+  }
+  _unlink_user_plugin "tester" "$tmp_home"
+  [[ -L "$tmp_home/.config/omarchy/plugins/soundthis" ]] || {
+    echo "Custom plugin symlink was removed by _unlink_user_plugin" >&2
+    exit 1
+  }
+
+  # 2. Fresh link points to packaged share and is cleanly unlinked on removal
+  rm -f "$tmp_home/.config/omarchy/plugins/soundthis"
+  _link_user_plugin "tester" "$tmp_home"
+  [[ "$(readlink "$tmp_home/.config/omarchy/plugins/soundthis")" == "$_PLUGIN_SHARE" ]] || {
+    echo "Fresh plugin symlink did not point to $_PLUGIN_SHARE" >&2
+    exit 1
+  }
+  _unlink_user_plugin "tester" "$tmp_home"
+  [[ ! -L "$tmp_home/.config/omarchy/plugins/soundthis" ]] || {
+    echo "Packaged plugin symlink was not removed by _unlink_user_plugin" >&2
+    exit 1
+  }
+
+  # 3. _enable_omarchy_plugin stops as soon as enablePlugin returns ok
+  calls_file="$tmp_home/ipc_calls"
+  : > "$calls_file"
+  _run_omarchy_shell_ipc() {
+    local method="$3"
+    echo "$method" >> "$calls_file"
+    if [[ "$method" == "rescanPlugins" ]]; then
+      return 0
+    fi
+    local count
+    count=$(grep -c "^enablePlugin$" "$calls_file")
+    if (( count < 2 )); then
+      echo "unknown"
+    else
+      echo "ok"
+    fi
+  }
+  _enable_omarchy_plugin "tester" "$tmp_home"
+  enable_calls=$(grep -c "^enablePlugin$" "$calls_file")
+  [[ "$enable_calls" -eq 2 ]] || {
+    echo "Expected 2 enablePlugin calls, got $enable_calls" >&2
+    exit 1
+  }
+'
 success "soundthis.install scriptlet executed cleanly"
 
 if command -v makepkg >/dev/null 2>&1; then
