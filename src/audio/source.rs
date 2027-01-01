@@ -5,7 +5,7 @@ use std::process::Stdio;
 use tokio::io::AsyncReadExt;
 use tokio::process::{Child, Command};
 use tokio::sync::mpsc;
-use tracing::{error, info, warn};
+use tracing::{info, warn};
 
 /// Trait defining an abstract audio capture source (Open/Closed & Dependency Inversion).
 #[async_trait]
@@ -142,7 +142,10 @@ impl AudioSource for ParecAudioSource {
                                 }
                             }
                             Err(e) => {
-                                error!("Error reading audio capture stream: {e}");
+                                crate::observability::log_exception(
+                                    &e,
+                                    "Error reading audio capture stream",
+                                );
                                 break;
                             }
                         }

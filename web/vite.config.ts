@@ -32,8 +32,15 @@ function stripTestIdsPlugin(): Plugin {
   };
 }
 
+const pkg = JSON.parse(
+  fs.readFileSync(path.resolve(import.meta.dirname, "package.json"), "utf-8"),
+) as { version: string };
+
 export default defineConfig({
   plugins: [inlineSvgPlugin(), stripTestIdsPlugin(), viteSingleFile()],
+  define: {
+    __APP_VERSION__: JSON.stringify(pkg.version),
+  },
   test: {
     environment: "jsdom",
     include: ["src/**/*.test.ts"],

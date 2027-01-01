@@ -26,6 +26,24 @@ use utoipa_swagger_ui::SwaggerUi;
 
 const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ws: wss:; font-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'self'";
 
+/// Builds the CSP with the configured RUM site allowed in `connect-src`.
+pub fn build_content_security_policy(rum_site: &str) -> String {
+    let site = rum_site.trim().trim_end_matches('/');
+    if site.is_empty() {
+        return CONTENT_SECURITY_POLICY.to_string();
+    }
+    format!(
+        "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ws: wss: http://{site} https://{site}; font-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'self'"
+    )
+}
+
+fn current_content_security_policy() -> String {
+    let site = crate::observability::logging::installed_config()
+        .map(|cfg| cfg.rum_site.clone())
+        .unwrap_or_else(|| crate::observability::config::DEFAULT_RUM_SITE.to_string());
+    build_content_security_policy(&site)
+}
+
 async fn security_headers_middleware(req: Request, next: Next) -> Response {
     let mut res = next.run(req).await;
     let headers = res.headers_mut();
@@ -41,9 +59,11 @@ async fn security_headers_middleware(req: Request, next: Next) -> Response {
         HeaderName::from_static("x-frame-options"),
         HeaderValue::from_static("SAMEORIGIN"),
     );
+    let csp = current_content_security_policy();
     headers.insert(
         header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static(CONTENT_SECURITY_POLICY),
+        HeaderValue::from_str(&csp)
+            .unwrap_or_else(|_| HeaderValue::from_static(CONTENT_SECURITY_POLICY)),
     );
     res
 }
@@ -78,7 +98,10 @@ pub fn build_app(
     broadcaster: Arc<AudioBroadcaster>,
     config: &ServerConfig,
 ) -> Router {
-    let mut cors = CorsLayer::new();
+    let mut cors = CorsLayer::new().expose_headers([
+        HeaderName::from_static("x-request-id"),
+        HeaderName::from_static("traceparent"),
+    ]);
 
     // 1. Configure Origins
     if config.cors.allow_origins.iter().any(|o| o == "*") {
@@ -161,6 +184,9 @@ pub fn build_app(
         .route("/ws", get(ws::handle_ws))
         .with_state(state_with_broadcaster)
         .layer(middleware::from_fn(security_headers_middleware))
+        .layer(middleware::from_fn(
+            crate::observability::request_logging_middleware,
+        ))
         .layer(cors)
         .layer(TraceLayer::new_for_http())
 }

@@ -34,3 +34,33 @@ latency_ms = 20
 # Continue audio streaming in background when the desktop application window closes (default: true)
 keep_streaming = true
 
+[observability]
+# Structured JSON logging is always enabled; env vars override every value below.
+# Master switch for direct OTLP/HTTP log export to OpenObserve (default: false).
+enabled = false
+# OTLP/HTTP JSON logs endpoint (env: OBSERVABILITY_OTLP_ENDPOINT)
+otlp_endpoint = "http://observe.home.arpa/api/default/v1/logs"
+# OpenObserve stream name sent via the stream-name header (env: OBSERVABILITY_STREAM)
+stream = "homelab_logs"
+# OpenObserve site allowed in the web client CSP connect-src for RUM (env: OBSERVABILITY_RUM_SITE)
+rum_site = "observe.home.arpa"
+# Service name in every record (env: OBSERVABILITY_SERVICE)
+service = "soundthis"
+# Deployment environment (env: OBSERVABILITY_ENV)
+env = "homelab"
+# Host identity; empty means the OS hostname (env: OBSERVABILITY_HOST)
+host = ""
+# Instance id; empty means "<service>@<host>" (env: OBSERVABILITY_INSTANCE_ID)
+instance_id = ""
+# Build metadata overrides; empty means values injected at build time
+# (env: OBSERVABILITY_VERSION / OBSERVABILITY_GIT_SHA / OBSERVABILITY_RELEASE_DATETIME)
+version = ""
+git_sha = ""
+release_datetime = ""
+# Log level and format ("json" or "text"); env: LOG_LEVEL / RUST_LOG / LOG_FORMAT
+log_level = "info"
+log_format = "json"
+# Bounded non-blocking OTLP queue size and per-request timeout (env: OBSERVABILITY_QUEUE_CAPACITY / OBSERVABILITY_EXPORT_TIMEOUT_MS)
+queue_capacity = 1024
+export_timeout_ms = 5000
+

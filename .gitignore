@@ -34,3 +34,8 @@ pkg/*.tar.xz
 *.log
 .vscode/
 .idea/
+
+# Local environment / secrets (never commit real tokens)
+.env
+.env.*
+!.env.example

@@ -82,8 +82,11 @@ impl AudioBroadcaster {
                     }
                     Err(e) => {
                         state.set_audio_ready(false);
-                        tracing::error!(
-                            "Failed to start audio source: {e}; retrying in {retry_delay_ms}ms..."
+                        crate::observability::log_exception(
+                            &e,
+                            &format!(
+                                "Failed to start audio source; retrying in {retry_delay_ms}ms"
+                            ),
                         );
                     }
                 }

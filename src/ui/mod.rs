@@ -294,7 +294,7 @@ pub async fn run_desktop_workflow(
                 tokio::select! {
                     res = crate::server::run_server(state, broadcaster, &cfg) => {
                         if let Err(e) = res {
-                            tracing::error!("Server error: {e}");
+                            crate::observability::log_exception(&e, "Server error");
                         }
                     }
                     _ = &mut shutdown_rx => {

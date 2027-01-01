@@ -3,6 +3,7 @@ import { CanvasVisualizer } from "../audio/visualizer";
 import { AudioWebSocketClient } from "../services/ws";
 import { ClientConfigStore } from "../services/storage";
 import { applyTheme, fetchAndApplyTheme, type ThemePalette } from "../services/theme";
+import { trackAction } from "../services/telemetry";
 import type { ConnectionStatus, VisualizerMode } from "../audio/types";
 
 export class SoundThisApp {
@@ -120,10 +121,17 @@ export class SoundThisApp {
       this.volumeText.textContent = `${Math.round(val * 100)}%`;
     });
 
+    this.volumeSlider.addEventListener("change", (e) => {
+      const target = e.target as HTMLInputElement;
+      const val = parseFloat(target.value);
+      trackAction("player:volume", { volume: val });
+    });
+
     this.clientNameInput.addEventListener("change", () => {
       const name = this.clientNameInput.value.trim() || "Device";
       ClientConfigStore.setClientName(name);
       this.wsClient.sendClientName(name);
+      trackAction("client:name_update", { name_length: name.length });
     });
 
     this.vizButtons.forEach((btn) => {
@@ -131,6 +139,7 @@ export class SoundThisApp {
         const mode = btn.dataset.mode as VisualizerMode;
         if (mode) {
           this.setVisualizerMode(mode);
+          trackAction("player:visualizer_mode", { mode });
         }
       });
     });
@@ -158,6 +167,7 @@ export class SoundThisApp {
       if (this.status === "live") {
         this.setStatus("paused");
       }
+      trackAction("player:pause", { playing: false });
     } else {
       await this.player.init();
       this.visualizer.setAnalyser(this.player.getAnalyser());
@@ -168,6 +178,7 @@ export class SoundThisApp {
       if (this.status === "paused" || this.status === "connecting") {
         this.setStatus("live");
       }
+      trackAction("player:play", { playing: true });
     }
   }
 
@@ -228,15 +239,18 @@ export class SoundThisApp {
     } else {
       this.setStatus("paused");
     }
+    trackAction("connection:connected", {});
   }
 
   private handleWSClose(): void {
     this.setStatus("offline");
     this.visualizer.setLive(false);
+    trackAction("connection:closed", {});
   }
 
   private handleWSError(): void {
     this.setStatus("offline");
+    trackAction("connection:error", {});
   }
 
   private handleStatusMessage(msg: unknown): void {

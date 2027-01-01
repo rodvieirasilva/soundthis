@@ -5,6 +5,18 @@ fn main() {
     if Path::new(".git/HEAD").exists() {
         println!("cargo:rerun-if-changed=.git/HEAD");
     }
+    // Also watch the ref HEAD points at so a new commit invalidates the cached git SHA.
+    if let Ok(head) = std::fs::read_to_string(".git/HEAD") {
+        if let Some(ref_path) = head.trim().strip_prefix("ref: ") {
+            let path = Path::new(".git").join(ref_path);
+            if path.exists() {
+                println!("cargo:rerun-if-changed={}", path.display());
+            }
+        }
+    }
+    if Path::new(".git/packed-refs").exists() {
+        println!("cargo:rerun-if-changed=.git/packed-refs");
+    }
     println!("cargo:rerun-if-env-changed=SOUNDTHIS_GIT_SHA");
     println!("cargo:rerun-if-env-changed=SOUNDTHIS_BUILD_TIME_UTC");
 

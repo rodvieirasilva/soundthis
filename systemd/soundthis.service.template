@@ -5,6 +5,8 @@ Wants=pipewire.service pipewire-pulse.service
 
 [Service]
 Type=simple
+# Optional direct telemetry/observability env (OBSERVABILITY_*, OPENOBSERVE_*); ignored if missing
+EnvironmentFile=-%E/soundthis/observability.env
 ExecStart=%BIN_PATH% serve
 Restart=always
 RestartSec=2s

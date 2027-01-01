@@ -12,7 +12,6 @@ use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Arc;
-use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 const LONG_VERSION: &str = concat!(
     env!("CARGO_PKG_VERSION"),
@@ -97,12 +96,7 @@ pub fn which_command_exists(cmd: &str) -> bool {
 }
 
 pub fn init_logging() {
-    let _ = tracing_subscriber::registry()
-        .with(
-            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
-        )
-        .with(tracing_subscriber::fmt::layer())
-        .try_init();
+    crate::observability::init_logging();
 }
 
 pub async fn check_server_running(port: u16) -> bool {
@@ -136,10 +130,11 @@ pub async fn check_server_running(port: u16) -> bool {
 }
 
 pub async fn run_with_cli(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
-    init_logging();
+    crate::observability::config::load_dotenv();
     let mut config = ServerConfig::load_or_create(cli.config.as_deref())?;
     // Precedence: CLI flags > env vars > config file > defaults
     config.apply_env_overrides();
+    crate::observability::init_logging_with_config(&config.observability);
 
     let json = cli.json;
     let command = cli.command.unwrap_or_else(|| {

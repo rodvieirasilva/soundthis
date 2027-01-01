@@ -196,11 +196,14 @@ pub async fn handle_api_qr_svg(State(state): State<AppState>) -> impl IntoRespon
             svg,
         )
             .into_response(),
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            format!("Error generating QR: {e}"),
-        )
-            .into_response(),
+        Err(e) => {
+            crate::observability::log_exception_message("QrError", &e, "Failed to generate QR SVG");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("Error generating QR: {e}"),
+            )
+                .into_response()
+        }
     }
 }
 

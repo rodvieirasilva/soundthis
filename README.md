@@ -278,6 +278,61 @@ soundthis --config /path/to/my-config.toml serve
 
 ---
 
+## Observability & Structured Logging
+
+SoundThis emits one JSON object per line on `stderr` (configurable to `text` for humans), and can ship those records directly to OpenObserve over OTLP/HTTP JSON. Direct export is **off by default**.
+
+Every record carries `timestamp`, `observed_timestamp`, `level`, `severity_text`, `severity_number`, `service`, `env`, `host`, `instance`, `version`, `git_sha`, `release_datetime`, `logger`, `message`. HTTP request records additionally carry `request_id`, `trace_id`, `span_id`, `endpoint`, `http_method`, `http_status`, `duration_ms`, `route`, `uri`, `http_host` and `remote_ip`. Errors are one record with `exception.type`, `exception.message` and `exception.stacktrace`. Secrets are redacted centrally (`Authorization`/`Bearer`/`Basic`, cookies, passwords, tokens, URL userinfo and sensitive query params) and fields are single-line and length-capped.
+
+### Environment variables (also configurable in `[observability]` of `config.toml`)
+
+| Variable | Meaning | Default |
+| :--- | :--- | :--- |
+| `OBSERVABILITY_ENABLED` | Master switch for direct OTLP/HTTP log export; `false` makes no network calls | `false` |
+| `OBSERVABILITY_OTLP_ENDPOINT` | OTLP/HTTP JSON logs endpoint | `http://observe.home.arpa/api/default/v1/logs` |
+| `OBSERVABILITY_STREAM` | `stream-name` header | `homelab_logs` |
+| `OBSERVABILITY_RUM_SITE` | OpenObserve site allowed in the web client CSP `connect-src` for RUM | `observe.home.arpa` |
+| `OBSERVABILITY_SERVICE` | Service name (resource `service.name`, log attribute `process`/`service`) | `soundthis` |
+| `OBSERVABILITY_ENV` | Deployment environment | `homelab` |
+| `OBSERVABILITY_HOST` | Host identity (resource `host.name`, log `host`) | OS hostname (`/etc/hostname`) |
+| `OBSERVABILITY_INSTANCE_ID` | Instance identity (`service.instance.id`, log `instance`) | `<service>@<host>` |
+| `OBSERVABILITY_VERSION` | App SemVer override | build value (`CARGO_PKG_VERSION`) |
+| `OBSERVABILITY_GIT_SHA` | Git SHA override | build value (`SOUNDTHIS_GIT_SHA`) |
+| `OBSERVABILITY_RELEASE_DATETIME` | UTC release/build datetime override | build value (`SOUNDTHIS_BUILD_TIME_UTC`) |
+| `OBSERVABILITY_LOG_LEVEL` / `LOG_LEVEL` / `RUST_LOG` | Log level / `EnvFilter` directive | `info` |
+| `OBSERVABILITY_LOG_FORMAT` / `LOG_FORMAT` | `json` (machine) or `text` (human) | `json` |
+| `OBSERVABILITY_QUEUE_CAPACITY` | Bounded non-blocking OTLP queue size | `1024` |
+| `OBSERVABILITY_EXPORT_TIMEOUT_MS` | Per-request OTLP timeout in milliseconds | `5000` |
+| `OPENOBSERVE_USER` / `OPENOBSERVE_PASSWORD` | Basic auth for OpenObserve | unset |
+
+The exporter uses a bounded `tokio::sync::mpsc` queue with a background task: when the queue is full records are dropped and counted (the app never blocks), and exporter failures are warned at most once per 30 seconds. The systemd user unit loads `~/.config/soundthis/observability.env` when present (`EnvironmentFile=-%E/soundthis/observability.env`).
+
+### Alias → OpenTelemetry semantic convention map
+
+| Log field | OTel / OpenObserve mapping |
+| :--- | :--- |
+| `service` | `service.name` |
+| `env` | `deployment.environment.name` |
+| `host` | `host.name` |
+| `instance` | `service.instance.id` |
+| `version` | `service.version` |
+| `git_sha` | `vcs.revision` |
+| `release_datetime` | `service.release_datetime` |
+| `http_method` | `http.request.method` (also emits `method` for the homelab VRL parser) |
+| `http_status` | `http.response.status_code` (also emits `status`) |
+| `endpoint` / `route` | `http.route` |
+| `duration_ms` | request duration in milliseconds |
+
+### Web client RUM (OpenObserve)
+
+The embedded Vite client (`web/`) initializes `@openobserve/browser-rum` + `@openobserve/browser-logs` v0.4.4 when a RUM token is present. It tracks user interactions, resources and long tasks with `defaultPrivacyLevel: "mask-user-input"`, sets global context `client=webui`, `server_host`, `serving_host`, `serving_origin`, `service`, `env`, `version`, `git_sha`, `release_datetime`, and emits `area:action` events (`player:play`, `player:pause`, `player:volume`, `player:visualizer_mode`, `client:name_update`, `connection:connected|closed|error`).
+
+Vite variables (use `web/.env.local`, gitignored; documented in `.env.example`): `VITE_OBSERVABILITY_ENABLED` (default `true`), `VITE_OBSERVABILITY_RUM_TOKEN` (default empty = RUM disabled), `VITE_OBSERVABILITY_SITE` (`observe.home.arpa`), `VITE_OBSERVABILITY_ORG` (`default`), `VITE_OBSERVABILITY_API_VERSION` (`v1`), `VITE_OBSERVABILITY_SERVICE` (`soundthis`), `VITE_OBSERVABILITY_ENV` (`homelab`), `VITE_OBSERVABILITY_HOST` (default: host serving the page), `VITE_OBSERVABILITY_INSECURE_HTTP` (`true`), `VITE_OBSERVABILITY_SESSION_SAMPLE_RATE` (`100`), `VITE_OBSERVABILITY_TELEMETRY_SAMPLE_RATE` (`20`), `VITE_OBSERVABILITY_VERSION`, `VITE_OBSERVABILITY_GIT_SHA`, `VITE_OBSERVABILITY_RELEASE_DATETIME`, `VITE_OBSERVABILITY_APPLICATION_ID` (default: service).
+
+Real values must stay out of git: `.env`, `.env.*` and `web/.env.local` are gitignored.
+
+---
+
 ## Usage
 
 ### Web Client
@@ -382,6 +437,7 @@ For the step-by-step guide to bumping versions, creating multi-architecture GitH
   - `source.rs`: `AudioSource` trait defining pluggable audio capture backends (`ParecAudioSource` for PipeWire/PulseAudio, `MockAudioSource` for testing).
   - `broadcaster.rs`: `AudioBroadcaster` fan-out channel with low-latency frame dropping for lagged clients.
 - **`src/state.rs`**: Thread-safe `AppState` managing active connections and streaming toggles.
+- **`src/observability/`**: JSON structured logging, central redaction, request logging middleware (`request_id`/`trace_id`/`span_id`) and the bounded non-blocking OTLP/HTTP JSON log exporter to OpenObserve.
 - **`src/server/`**:
   - `mod.rs`: Server bootstrapping and CORS configuration with support for both HTTP (`axum`) and HTTPS (`axum-server` with `tls-rustls`).
   - `http.rs`: HTTP endpoints and embedded asset delivery.

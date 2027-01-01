@@ -143,6 +143,9 @@ pub struct ServerConfig {
 
     #[serde(default)]
     pub desktop: DesktopConfig,
+
+    #[serde(default)]
+    pub observability: crate::observability::ObservabilityConfig,
 }
 
 impl Default for ServerConfig {
@@ -155,6 +158,7 @@ impl Default for ServerConfig {
             cors: CorsConfig::default(),
             audio: AudioConfig::default(),
             desktop: DesktopConfig::default(),
+            observability: crate::observability::ObservabilityConfig::default(),
         }
     }
 }
@@ -291,6 +295,7 @@ impl ServerConfig {
             || !CONFIG_TEMPLATE.contains("[cors]")
             || !CONFIG_TEMPLATE.contains("[audio]")
             || !CONFIG_TEMPLATE.contains("[desktop]")
+            || !CONFIG_TEMPLATE.contains("[observability]")
         {
             return Err(SoundThisError::Installer(
                 "Config template missing standard configuration sections".into(),
