@@ -8,6 +8,24 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use tokio::net::TcpListener;
 
+/// Polls the health endpoint until the server accepts connections (TLS cert
+/// generation and bind are slow in debug/coverage builds, so a fixed sleep
+/// is flaky).
+async fn wait_for_health(client: &reqwest::Client, url: &str) -> reqwest::Response {
+    let deadline = tokio::time::Instant::now() + tokio::time::Duration::from_secs(15);
+    loop {
+        match client.get(url).send().await {
+            Ok(resp) => return resp,
+            Err(err) => {
+                if tokio::time::Instant::now() >= deadline {
+                    panic!("health endpoint never became ready at {url}: {err}");
+                }
+                tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
+            }
+        }
+    }
+}
+
 #[tokio::test]
 async fn test_e2e_cli_remote_control() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -144,17 +162,11 @@ async fn test_e2e_server_run_server_http_and_errors() {
         let _ = soundthis::server::run_server(srv_state, srv_broadcaster, &srv_cfg).await;
     });
 
-    // Wait briefly for server startup
-    tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
-
+    // Wait for server startup
     let client = reqwest::Client::new();
-    let resp = client
-        .get(format!("http://127.0.0.1:{port}/health"))
-        .send()
-        .await;
+    let resp = wait_for_health(&client, &format!("http://127.0.0.1:{port}/health")).await;
 
-    assert!(resp.is_ok());
-    assert_eq!(resp.unwrap().status(), StatusCode::OK);
+    assert_eq!(resp.status(), StatusCode::OK);
 
     handle.abort();
 }
@@ -192,21 +204,14 @@ async fn test_e2e_server_run_server_https() {
         let _ = soundthis::server::run_server(srv_state, srv_broadcaster, &srv_cfg).await;
     });
 
-    // Wait briefly for TLS cert generation and bind
-    tokio::time::sleep(tokio::time::Duration::from_millis(200)).await;
-
     let client = reqwest::Client::builder()
         .danger_accept_invalid_certs(true)
         .build()
         .unwrap();
 
-    let resp = client
-        .get(format!("https://127.0.0.1:{port}/health"))
-        .send()
-        .await;
+    let resp = wait_for_health(&client, &format!("https://127.0.0.1:{port}/health")).await;
 
-    assert!(resp.is_ok());
-    assert_eq!(resp.unwrap().status(), StatusCode::OK);
+    assert_eq!(resp.status(), StatusCode::OK);
 
     handle.abort();
     let _ = std::fs::remove_dir_all(&temp_dir);
